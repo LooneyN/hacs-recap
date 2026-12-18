@@ -1,0 +1,57 @@
+"""Websocket API used by the Recap panel."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.components import websocket_api
+from homeassistant.core import HomeAssistant, callback
+
+from .const import (
+    CONF_ENTITY_ID,
+    CONF_MODE,
+    CONF_MONTH_AGG,
+    CONF_NAME,
+    CONF_TRACKED,
+    DEFAULT_MODE,
+    DEFAULT_MONTH_AGG,
+    DOMAIN,
+)
+
+
+@callback
+def async_register(hass: HomeAssistant) -> None:
+    websocket_api.async_register_command(hass, ws_get_data)
+
+
+@websocket_api.websocket_command({vol.Required("type"): "recap/get_data"})
+@callback
+def ws_get_data(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Return tracked sensors and all stored daily aggregates."""
+    runtime = hass.data.get(DOMAIN)
+    if not runtime:
+        connection.send_result(msg["id"], {"tracked": [], "days": {}})
+        return
+
+    tracked = []
+    for item in runtime["entry"].options.get(CONF_TRACKED, []):
+        entity_id = item[CONF_ENTITY_ID]
+        state = hass.states.get(entity_id)
+        attrs = state.attributes if state else {}
+        tracked.append(
+            {
+                "entity_id": entity_id,
+                "name": item.get(CONF_NAME) or attrs.get("friendly_name") or entity_id,
+                "unit": attrs.get("unit_of_measurement", ""),
+                "mode": item.get(CONF_MODE, DEFAULT_MODE),
+                "month_agg": item.get(CONF_MONTH_AGG, DEFAULT_MONTH_AGG),
+            }
+        )
+
+    connection.send_result(
+        msg["id"], {"tracked": tracked, "days": runtime["store"].days}
+    )

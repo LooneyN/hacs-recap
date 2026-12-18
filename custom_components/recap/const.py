@@ -1,0 +1,37 @@
+"""Constants for Recap."""
+
+from __future__ import annotations
+
+DOMAIN = "recap"
+
+STORAGE_KEY = "recap.data"
+STORAGE_VERSION = 1
+SAVE_DELAY = 60  # seconds
+
+PANEL_URL = "recap"
+PANEL_TITLE = "Recap"
+PANEL_ICON = "mdi:chart-timeline-variant"
+PANEL_COMPONENT = "recap-panel"
+STATIC_URL = "/recap_static"
+
+CONF_TRACKED = "tracked"
+CONF_ENTITY_ID = "entity_id"
+CONF_NAME = "name"
+CONF_MODE = "mode"
+CONF_MONTH_AGG = "month_agg"
+CONF_REMOVE = "remove"
+
+# How the value of one day is derived from the samples of that day.
+MODE_MAX = "max"  # highest value of the day (daily counters, e.g. steps)
+MODE_LAST = "last"  # last value of the day (e.g. hours slept)
+MODE_MEAN = "mean"  # mean of all samples of the day
+MODE_COUNT = "count"  # number of state changes on that day (e.g. sessions)
+MODES = [MODE_MAX, MODE_LAST, MODE_MEAN, MODE_COUNT]
+
+# How the days of a month are combined.
+AGG_SUM = "sum"
+AGG_AVG = "avg"
+MONTH_AGGS = [AGG_SUM, AGG_AVG]
+
+DEFAULT_MODE = MODE_MAX
+DEFAULT_MONTH_AGG = AGG_SUM

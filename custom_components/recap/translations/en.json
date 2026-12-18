@@ -1,0 +1,63 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Recap",
+        "description": "Sets up the Recap sidebar panel. Choose which sensors to track afterwards via Configure."
+      }
+    },
+    "abort": {
+      "already_configured": "Recap is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Recap",
+        "menu_options": {
+          "add": "Track a sensor",
+          "remove": "Stop tracking sensors"
+        }
+      },
+      "add": {
+        "title": "Track a sensor",
+        "data": {
+          "entity_id": "Sensor",
+          "name": "Display name (optional)",
+          "mode": "Daily value",
+          "month_agg": "Monthly value"
+        },
+        "data_description": {
+          "mode": "How one day is derived from the samples of that day.",
+          "month_agg": "Whether the days of a month are added up or averaged."
+        }
+      },
+      "remove": {
+        "title": "Stop tracking sensors",
+        "description": "Already stored data is kept.",
+        "data": {
+          "remove": "Sensors to stop tracking"
+        }
+      }
+    },
+    "abort": {
+      "nothing_tracked": "No sensors are tracked yet."
+    }
+  },
+  "selector": {
+    "mode": {
+      "options": {
+        "max": "Highest value of the day (e.g. daily step counter)",
+        "last": "Last value of the day (e.g. hours slept)",
+        "mean": "Mean of the day",
+        "count": "Number of state changes (e.g. sessions)"
+      }
+    },
+    "month_agg": {
+      "options": {
+        "sum": "Sum of all days",
+        "avg": "Average per tracked day"
+      }
+    }
+  }
+}
