@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.3.0 – 2026-12-19
+
+### Added
+- New daily mode "Sessions" for on/off entities (e.g. `input_boolean.venty_session`): every on → off period counts as one session, its duration is stored with it. Imported from the recorder history like the other modes.
+- Detail view shows the average and longest session of the month for trackers in sessions mode.
+- Hover tooltips on every bar, heatmap cell and weekday bar: weekday, date and value (sessions also show their minutes).
+- Detail charts get a value axis with round steps and grid lines, a dashed average line (value in the legend) and month marks on the date axis; the line chart has invisible per-day hover strips.
+
+### Changed
+- Overview tiles are much more compact; the whole tile opens the detail view.
+
 ## v0.2.0 – 2026-12-19
 
 The panel gets the Night City look.

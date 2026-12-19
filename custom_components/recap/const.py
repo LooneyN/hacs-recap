@@ -26,8 +26,10 @@ CONF_REIMPORT = "reimport"
 MODE_MAX = "max"  # highest value of the day (daily counters, e.g. steps)
 MODE_LAST = "last"  # last value of the day (e.g. hours slept)
 MODE_MEAN = "mean"  # mean of all samples of the day
-MODE_COUNT = "count"  # number of state changes on that day (e.g. sessions)
-MODES = [MODE_MAX, MODE_LAST, MODE_MEAN, MODE_COUNT]
+MODE_COUNT = "count"  # number of state changes on that day
+MODE_SESSIONS = "sessions"  # on -> off periods of an on/off entity, with their minutes
+MODES = [MODE_MAX, MODE_LAST, MODE_MEAN, MODE_COUNT, MODE_SESSIONS]
+RAW_ONLY_MODES = (MODE_COUNT, MODE_SESSIONS)  # cannot come from long-term statistics
 
 # How the days of a month are combined.
 AGG_SUM = "sum"

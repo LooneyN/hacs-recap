@@ -11,7 +11,7 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .const import MODE_COUNT
+from .const import MODE_COUNT, MODE_SESSIONS, RAW_ONLY_MODES
 from .store import update_day
 
 _LOGGER = logging.getLogger(__name__)
@@ -61,6 +61,18 @@ def days_from_statistics(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]
 def days_from_states(states: list[Any], mode: str) -> dict[str, dict[str, Any]]:
     """Build day aggregates from raw state changes."""
     days: dict[str, dict[str, Any]] = {}
+    if mode == MODE_SESSIONS:
+        start = None
+        for state in states:
+            if state.state == "on":
+                if start is None:
+                    start = state.last_changed
+            elif start is not None:
+                minutes = (state.last_changed - start).total_seconds() / 60
+                key = dt_util.as_local(start).date().isoformat()
+                days[key] = update_day(days.get(key), round(minutes, 1))
+                start = None
+        return days
     previous = None
     for state in states:
         if state.state == previous:
@@ -85,8 +97,8 @@ async def async_import_history(
     """Return day aggregates for everything the recorder still knows.
 
     Long-term statistics (hourly, kept forever) cover the past; raw history
-    (more exact) wins for the days it still holds. Count mode only uses raw
-    history, as statistics do not record state changes.
+    (more exact) wins for the days it still holds. Count and sessions modes
+    only use raw history, as statistics do not record state changes.
     """
     from homeassistant.components.recorder import get_instance, history, statistics
 
@@ -94,7 +106,7 @@ async def async_import_history(
     now = dt_util.utcnow()
     days: dict[str, dict[str, Any]] = {}
 
-    if mode != MODE_COUNT:
+    if mode not in RAW_ONLY_MODES:
         stats = await instance.async_add_executor_job(
             statistics.statistics_during_period,
             hass,

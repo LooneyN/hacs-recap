@@ -59,7 +59,8 @@
         "max": "Highest value of the day (e.g. daily step counter)",
         "last": "Last value of the day (e.g. hours slept)",
         "mean": "Mean of the day",
-        "count": "Number of state changes (e.g. sessions)"
+        "count": "Number of state changes",
+        "sessions": "Sessions of an on/off entity, with duration (e.g. input_boolean)"
       }
     },
     "month_agg": {

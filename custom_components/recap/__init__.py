@@ -26,6 +26,8 @@ from .const import (
     DEFAULT_MODE,
     DOMAIN,
     MODE_COUNT,
+    MODE_SESSIONS,
+    RAW_ONLY_MODES,
     PANEL_COMPONENT,
     PANEL_ICON,
     PANEL_TITLE,
@@ -67,6 +69,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     @callback
     def _record(entity_id: str, raw: str | None) -> None:
         day_key = dt_util.now().date().isoformat()
+        if modes[entity_id] == MODE_SESSIONS:
+            return  # sessions are recorded when they end, see _state_changed
         if modes[entity_id] == MODE_COUNT:
             # Count every state change; the actual value does not matter.
             store.record(entity_id, day_key, 1.0)
@@ -83,13 +87,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             return
         if old_state is not None and old_state.state == new_state.state:
             return  # attribute-only change
-        _record(event.data["entity_id"], new_state.state)
+        entity_id = event.data["entity_id"]
+        if modes[entity_id] == MODE_SESSIONS:
+            # A session ends when the entity leaves "on"; it started when it got there.
+            if old_state is not None and old_state.state == "on":
+                minutes = (new_state.last_changed - old_state.last_changed).total_seconds() / 60
+                day_key = dt_util.as_local(old_state.last_changed).date().isoformat()
+                store.record(entity_id, day_key, round(minutes, 1))
+            return
+        _record(entity_id, new_state.state)
 
     if modes:
         # Take the current value once so a day is never empty after a restart.
         for entity_id, mode in modes.items():
             state = hass.states.get(entity_id)
-            if state is not None and mode != MODE_COUNT:
+            if state is not None and mode not in RAW_ONLY_MODES:
                 _record(entity_id, state.state)
         entry.async_on_unload(
             async_track_state_change_event(hass, list(modes), _state_changed)

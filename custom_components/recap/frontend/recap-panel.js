@@ -48,6 +48,7 @@ function dayValue(agg, mode) {
     case "mean":
       return agg.s / agg.n;
     case "count":
+    case "sessions":
       return agg.n;
     default:
       return agg.mx;
@@ -147,6 +148,9 @@ class RecapPanel extends HTMLElement {
     this._detail = null; // entity_id shown in detail view
     this._heatEntity = null;
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
+    this.shadowRoot.addEventListener("pointerover", (e) => this._showTip(e));
+    this.shadowRoot.addEventListener("pointermove", (e) => this._moveTip(e));
+    this.shadowRoot.addEventListener("pointerleave", () => this._hideTip(), true);
     this.shadowRoot.addEventListener("change", (e) => this._onChange(e));
   }
 
@@ -211,6 +215,33 @@ class RecapPanel extends HTMLElement {
     this._render();
   }
 
+  _showTip(e) {
+    const el = e.target.closest && e.target.closest("[data-tip]");
+    const tip = this.shadowRoot.getElementById("tip");
+    if (!tip) return;
+    if (!el) {
+      tip.hidden = true;
+      return;
+    }
+    tip.textContent = el.dataset.tip;
+    tip.hidden = false;
+    this._moveTip(e);
+  }
+
+  _moveTip(e) {
+    const tip = this.shadowRoot.getElementById("tip");
+    if (!tip || tip.hidden) return;
+    const w = tip.offsetWidth;
+    const x = Math.min(window.innerWidth - w - 8, Math.max(8, e.clientX - w / 2));
+    tip.style.left = `${x}px`;
+    tip.style.top = `${Math.max(8, e.clientY - tip.offsetHeight - 14)}px`;
+  }
+
+  _hideTip() {
+    const tip = this.shadowRoot.getElementById("tip");
+    if (tip) tip.hidden = true;
+  }
+
   _onChange(e) {
     if (e.target.dataset.act === "heat") {
       this._heatEntity = e.target.value;
@@ -226,6 +257,8 @@ class RecapPanel extends HTMLElement {
       const points = series(this._data.days[t.entity_id], t.mode);
       return {
         ...t,
+        unit: t.mode === "sessions" ? "sessions" : t.unit,
+        rawDays: this._data.days[t.entity_id] || {},
         accent: ACCENTS[i % ACCENTS.length],
         points,
         first: points.length ? points[0].date : null,
@@ -259,7 +292,8 @@ class RecapPanel extends HTMLElement {
       <div class="page">
         ${this._narrow ? `<button class="menu" data-act="menu" aria-label="Open sidebar">☰</button>` : ""}
         <div class="wrap">${body}</div>
-      </div>`;
+      </div>
+      <div id="tip" class="tip mono" role="tooltip" hidden></div>`;
   }
 
   _renderOverview(trackers) {
@@ -306,15 +340,12 @@ class RecapPanel extends HTMLElement {
       <article class="tile card" style="--accent:${t.accent}">
         <button class="tile-hit" data-act="open" data-val="${esc(t.entity_id)}" aria-label="Open ${esc(t.name)} details"></button>
         <div class="tile-top">
-          <div class="titles">
-            <span class="kicker" style="color:${t.accent}">${esc(t.name).toUpperCase()}</span>
-            <span class="muted small">${esc(t.entity_id)}</span>
-          </div>
-          <span class="mono muted small">${range.label}</span>
+          <span class="kicker" style="color:${t.accent}">${esc(t.name).toUpperCase()}</span>
+          <span class="mono muted small">${range.label} ▸</span>
         </div>
         <div class="big-row">
           <span class="big mono">${fmt(latest ? latest.v : null)}</span>
-          <span class="muted">${esc(t.unit)} ${latestLabel ? "· " + latestLabel : ""}</span>
+          <span class="muted small">${esc(t.unit)}${latestLabel ? " · " + latestLabel : ""}</span>
         </div>
         <div class="kpis">
           <div><b class="mono">${fmt(value)}</b><small>${this._aggLabel(t)}</small></div>
@@ -322,7 +353,6 @@ class RecapPanel extends HTMLElement {
           <div>${changeHtml}<small>${range.prevLabel ? "VS " + range.prevLabel : "DAYS " + cur.length}</small></div>
         </div>
         ${bars}
-        <span class="open">OPEN DETAILS ▸</span>
       </article>`;
   }
 
@@ -334,7 +364,7 @@ class RecapPanel extends HTMLElement {
       items = [];
       for (let d = new Date(range.start); d < range.end; d = addDays(d, 1)) {
         const p = byKey.get(keyOf(d));
-        items.push({ v: p ? p.v : null, tip: `${shortDate(keyOf(d))} ${p ? fmt(p.v) : "–"}`, future: d > today });
+        items.push({ v: p ? p.v : null, tip: p ? this._tip(p, t) : `${longDate(keyOf(d))} · no data`, future: d > today });
       }
     } else {
       const months = new Map();
@@ -348,7 +378,7 @@ class RecapPanel extends HTMLElement {
         : [...months.keys()].sort().slice(-24);
       items = keys.map((k) => {
         const v = months.has(k) ? aggregate(months.get(k), t.month_agg) : null;
-        return { v, tip: `${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)} ${fmt(v)}`, future: false };
+        return { v, tip: `${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)} · ${fmt(v)} ${t.unit} (${this._aggLabel(t).toLowerCase()})`, future: false };
       });
     }
     const max = Math.max(0, ...items.map((i) => i.v ?? 0));
@@ -357,10 +387,10 @@ class RecapPanel extends HTMLElement {
       .map((i, idx) => {
         const h = i.v === null || !max ? 0 : Math.max(2, (i.v / max) * 100);
         const cls = idx === top ? "bar rec" : i.future ? "bar future" : "bar";
-        return `<div class="${cls}" title="${esc(i.tip)}" style="height:${h}%"></div>`;
+        return `<div class="${cls}" data-tip="${esc(i.tip)}" style="height:${h}%"></div>`;
       })
       .join("");
-    return `<div class="spark">${bars}</div>`;
+    return `<div class="spark" data-act="open" data-val="${esc(t.entity_id)}">${bars}</div>`;
   }
 
   _heatmapCard(trackers, today) {
@@ -384,7 +414,7 @@ class RecapPanel extends HTMLElement {
         style = `background:${hexA(sel.accent, 0.08 + a * 0.82)};border-color:${hexA(sel.accent, 0.3)};color:${a > 0.55 ? "#07070d" : "#e8f9ff"}`;
       }
       if (isToday) style += ";border-color:#fcee0a";
-      cells += `<div class="hcell mono" style="${style}" title="${shortDate(keyOf(date))} ${v === undefined ? "–" : fmt(v)}">${d}</div>`;
+      cells += `<div class="hcell mono" style="${style}" data-tip="${shortDate(keyOf(date))} · ${v === undefined ? "no data" : fmt(v) + " " + esc(sel.unit)}">${d}</div>`;
     }
     const options = trackers
       .map((t) => `<option value="${esc(t.entity_id)}" ${t === sel ? "selected" : ""}>${esc(t.name)} · ${esc(t.entity_id)}</option>`)
@@ -434,12 +464,13 @@ class RecapPanel extends HTMLElement {
       ["RECORD DAY", fmt(top ? top.v : null), top ? longDate(top.key) : "–", "#fcee0a"],
       [`${mRange.label} VS ${mRange.prevLabel}`, signedPct(change), "Ø per day", change === null ? "#e8f9ff" : change >= 0 ? "#7dff6a" : "#ff2a3a"],
       [t.first ? `SINCE ${shortDate(keyOf(t.first))}` : "SINCE", fmt(aggregate(pts, t.month_agg)), `${pts.length} days tracked`, t.accent],
+      ...this._sessionKpis(t, thisMonth, mRange),
     ]
       .map(([l, v, s, c]) => `<div class="card kpi"><span class="kicker muted">${l}</span><b class="mono" style="color:${c}">${v}</b><small class="muted">${esc(s)}</small></div>`)
       .join("");
 
     const recent = pts.slice(-120);
-    const chart = this._chart === "line" ? this._lineChart(recent, t) : this._chart === "heatmap" ? this._weekHeat(recent, t) : this._barChart(recent, t);
+    const chart = this._chart === "heatmap" ? this._weekHeat(recent, t) : this._plot(recent, t, this._chart);
     const span = recent.length ? `${shortDate(recent[0].key)} – ${longDate(recent[recent.length - 1].key)} · ${recent.length} DAYS` : "NO DATA YET";
 
     return `
@@ -464,37 +495,102 @@ class RecapPanel extends HTMLElement {
       </div>`;
   }
 
-  _barChart(points, t) {
-    if (!points.length) return `<div class="empty">NO DATA YET</div>`;
-    const max = Math.max(...points.map((p) => p.v));
-    const bars = points
-      .map((p) => {
-        const rec = p.v === max;
-        return `<div class="bar ${rec ? "rec" : ""}" title="${shortDate(p.key)} ${fmt(p.v)}" style="height:${max ? Math.max(1, (p.v / max) * 100) : 0}%"></div>`;
-      })
-      .join("");
-    return `<div class="chart">${bars}</div>${this._axis(points)}`;
+  // Extra numbers for trackers in sessions mode: average and longest session.
+  _sessionKpis(t, monthPoints, mRange) {
+    if (t.mode !== "sessions") return [];
+    let minutes = 0, count = 0, longest = null;
+    for (const p of monthPoints) {
+      const agg = t.rawDays[p.key];
+      minutes += agg.s;
+      count += agg.n;
+      if (!longest || agg.mx > longest.v) longest = { v: agg.mx, key: p.key };
+    }
+    return [
+      [`Ø SESSION · ${mRange.label}`, count ? `${fmt(minutes / count, 0)} min` : "–", `${fmt(minutes, 0)} min in total`, "#e8f9ff"],
+      [`LONGEST · ${mRange.label}`, longest ? `${fmt(longest.v, 0)} min` : "–", longest ? longDate(longest.key) : "–", "#fcee0a"],
+    ];
   }
 
-  _lineChart(points, t) {
-    if (points.length < 2) return this._barChart(points, t);
-    const max = Math.max(...points.map((p) => p.v)) || 1;
-    const X = (i) => ((i / (points.length - 1)) * 1000).toFixed(1);
-    const Y = (v) => (255 - (v / max) * 245).toFixed(1);
-    const raw = points.map((p, i) => `${X(i)},${Y(p.v)}`).join(" ");
-    const avg = points
-      .map((_, i) => {
-        const w = points.slice(Math.max(0, i - 6), i + 1);
-        return `${X(i)},${Y(w.reduce((a, p) => a + p.v, 0) / w.length)}`;
-      })
-      .join(" ");
+  // Bar or line chart with a value grid, an average line, month marks and hover tips.
+  _plot(points, t, kind) {
+    if (!points.length) return `<div class="empty">NO DATA YET</div>`;
+    const max = Math.max(...points.map((p) => p.v));
+    const scale = niceScale(max);
+    const avg = points.reduce((a, p) => a + p.v, 0) / points.length;
+    const y = (v) => (scale.top ? (v / scale.top) * 100 : 0);
+    const grid = scale.ticks
+      .map((v) => `<div class="gline" style="bottom:${y(v)}%"></div>`)
+      .join("");
+    const labels = scale.ticks
+      .map((v) => `<span class="ylab" style="bottom:${y(v)}%">${fmtAxis(v)}</span>`)
+      .join("");
+    const avgLine = `<div class="avgline" style="bottom:${y(avg)}%"></div>`;
+    let marks = "";
+    if (kind === "line" && points.length > 1) {
+      const X = (i) => ((i / (points.length - 1)) * 1000).toFixed(1);
+      const Y = (v) => (260 - (y(v) / 100) * 260).toFixed(1);
+      const raw = points.map((p, i) => `${X(i)},${Y(p.v)}`).join(" ");
+      const smooth = points
+        .map((_, i) => {
+          const w = points.slice(Math.max(0, i - 6), i + 1);
+          return `${X(i)},${Y(w.reduce((a, p) => a + p.v, 0) / w.length)}`;
+        })
+        .join(" ");
+      // Invisible hover strips, one per day, on top of the lines.
+      const strips = points
+        .map((p) => `<div class="strip" data-tip="${esc(this._tip(p, t))}"></div>`)
+        .join("");
+      marks = `
+        <svg class="lines" viewBox="0 0 1000 260" preserveAspectRatio="none" aria-hidden="true">
+          <polyline points="${raw}" fill="none" stroke="${hexA(t.accent, 0.4)}" stroke-width="1.5" vector-effect="non-scaling-stroke"></polyline>
+          <polyline points="${smooth}" fill="none" stroke="${t.accent}" stroke-width="3" vector-effect="non-scaling-stroke"></polyline>
+        </svg>
+        <div class="bars strips">${strips}</div>`;
+    } else {
+      const bars = points
+        .map((p) => {
+          const rec = p.v === max;
+          return `<div class="bar ${rec ? "rec" : ""}" data-tip="${esc(this._tip(p, t))}" style="height:${Math.max(0.5, y(p.v))}%"></div>`;
+        })
+        .join("");
+      marks = `<div class="bars">${bars}</div>`;
+    }
+    const legend = `<div class="legend mono muted small">${
+      kind === "line" ? `<span style="color:${t.accent}">━ 7-DAY AVERAGE</span><span>─ DAILY</span>` : ""
+    }<span style="color:#fcee0a">┄ Ø ${fmt(avg)} ${esc(t.unit)} OVER THESE ${points.length} DAYS</span></div>`;
     return `
-      <svg class="line" viewBox="0 0 1000 260" preserveAspectRatio="none" role="img" aria-label="Values per day with 7-day average">
-        <polyline points="${raw}" fill="none" stroke="${hexA(t.accent, 0.35)}" stroke-width="1.5" vector-effect="non-scaling-stroke"></polyline>
-        <polyline points="${avg}" fill="none" stroke="${t.accent}" stroke-width="3" vector-effect="non-scaling-stroke"></polyline>
-      </svg>
-      <div class="legend mono muted small"><span style="color:${t.accent}">━ 7-DAY AVERAGE</span><span>─ DAILY</span></div>
-      ${this._axis(points)}`;
+      <div class="plot" role="img" aria-label="${esc(t.name)} per day, ${points.length} days, average ${fmt(avg)}">
+        <div class="yaxis mono">${labels}</div>
+        <div class="area">${grid}${avgLine}${marks}</div>
+      </div>
+      ${this._xAxis(points)}
+      ${legend}`;
+  }
+
+  _tip(p, t) {
+    const day = WEEKDAY_NAMES[weekdayIdx(p.date)].slice(0, 3);
+    let text = `${day} ${longDate(p.key)} · ${fmt(p.v)} ${t.unit}`;
+    if (t.mode === "sessions") {
+      const agg = t.rawDays[p.key];
+      if (agg) text += ` · ${fmt(agg.s, 0)} min`;
+    }
+    return text.trim();
+  }
+
+  // Date marks under a chart: first day, the 1st of every month, last day.
+  _xAxis(points) {
+    const n = points.length;
+    const pos = (i) => (n > 1 ? ((i + 0.5) / n) * 100 : 50);
+    const marks = [];
+    points.forEach((p, i) => {
+      if (p.date.getDate() === 1) marks.push(`<span class="xlab" style="left:${pos(i)}%">${MONTHS[p.date.getMonth()]}</span>`);
+    });
+    return `
+      <div class="xaxis mono muted small">
+        <span class="xend">${shortDate(points[0].key)}</span>
+        <div class="xmarks">${marks.join("")}</div>
+        <span class="xend">${shortDate(points[n - 1].key)}</span>
+      </div>`;
   }
 
   _weekHeat(points, t) {
@@ -510,17 +606,12 @@ class RecapPanel extends HTMLElement {
         const d = addDays(w, i);
         const v = byKey.get(keyOf(d));
         const style = v === undefined ? "background:rgba(255,255,255,.02)" : `background:${hexA(t.accent, 0.08 + (v / max) * 0.82)}`;
-        col += `<div class="wcell" style="${style}" title="${shortDate(keyOf(d))} ${v === undefined ? "–" : fmt(v)}"></div>`;
+        col += `<div class="wcell" style="${style}" data-tip="${WEEKDAY_NAMES[i].slice(0, 3)} ${longDate(keyOf(d))} · ${v === undefined ? "no data" : fmt(v) + " " + esc(t.unit)}"></div>`;
       }
       cols += `<div class="wcol">${col}</div>`;
     }
     const labels = WEEKDAYS.map((w) => `<span>${w}</span>`).join("");
     return `<div class="wheat"><div class="wlabels mono muted small">${labels}</div><div class="wcols">${cols}</div></div>`;
-  }
-
-  _axis(points) {
-    const mid = points[Math.floor(points.length / 2)];
-    return `<div class="axis mono muted small"><span>${shortDate(points[0].key)}</span><span>${shortDate(mid.key)}</span><span>${shortDate(points[points.length - 1].key)}</span></div>`;
   }
 
   _weekdayCard(points, t) {
@@ -540,7 +631,7 @@ class RecapPanel extends HTMLElement {
         (a, i) => `
         <div class="wd-col">
           <span class="mono small">${fmt(a)}</span>
-          <div class="wd-bar" style="height:${a === null || !max ? 0 : (a / max) * 100}%;background:${a === max ? "#fcee0a" : hexA(t.accent, 0.55)}"></div>
+          <div class="wd-bar" data-tip="${WEEKDAY_NAMES[i]} · Ø ${fmt(a)} ${esc(t.unit)} over ${cnt[i]} days" style="height:${a === null || !max ? 0 : (a / max) * 100}%;background:${a === max ? "#fcee0a" : hexA(t.accent, 0.55)}"></div>
           <span class="mono small muted">${WEEKDAYS[i]}</span>
         </div>`
       )
@@ -572,6 +663,24 @@ class RecapPanel extends HTMLElement {
       .join("");
     return `<section class="card"><span class="kicker" style="color:${t.accent}">MONTHS · ${t.month_agg === "avg" ? "AVERAGE" : "TOTAL"}</span>${rows || '<span class="muted">No data yet.</span>'}</section>`;
   }
+}
+
+// Round axis steps (1, 2, 2.5, 5 × 10^n) with 3–5 grid lines above zero.
+function niceScale(max) {
+  if (!max || max <= 0) return { top: 1, ticks: [0, 1] };
+  const raw = max / 4;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw);
+  const top = Math.ceil(max / step) * step;
+  const ticks = [];
+  for (let v = 0; v <= top + step / 2; v += step) ticks.push(Math.round(v * 1e6) / 1e6);
+  return { top, ticks };
+}
+
+function fmtAxis(v) {
+  if (v >= 10000) return `${fmt(v / 1000, 0)}k`;
+  if (v >= 1000) return `${fmt(v / 1000, 1)}k`;
+  return fmt(v);
 }
 
 function hexA(hex, a) {
@@ -608,40 +717,55 @@ h1{margin:0;font-size:60px;line-height:1;font-weight:700;letter-spacing:.08em}
   clip-path:polygon(0 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%);
   background-image:linear-gradient(-45deg,transparent 46%,rgba(0,240,255,.55) 46%,rgba(0,240,255,.55) 54%,transparent 54%),linear-gradient(180deg,rgba(0,240,255,.05),transparent 40%);
   background-repeat:no-repeat;background-position:right bottom,0 0;background-size:16px 16px,100% 100%}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:20px}
-.tile{transition:border-color .15s}
+.tile{transition:border-color .15s;padding:16px 18px;gap:10px}
 .tile:hover{border-color:var(--accent)}
 .tile-hit{position:absolute;inset:0;background:transparent;border:0;cursor:pointer;z-index:1}
 .tile-hit:focus-visible{outline:2px solid var(--cyan);outline-offset:-4px}
 .tile-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
 .big-row{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
-.big{font-size:48px;line-height:1}
+.big{font-size:34px;line-height:1}
 .kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.kpis b{display:block;font-size:22px;font-weight:400}
-.kpis small{color:var(--muted);font-size:12px;letter-spacing:.08em}
-.spark{height:72px;display:flex;align-items:flex-end;gap:3px;border-bottom:1px solid var(--line)}
+.kpis b{display:block;font-size:17px;font-weight:400}
+.kpis small{color:var(--muted);font-size:11px;letter-spacing:.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.spark{position:relative;z-index:2;height:44px;display:flex;align-items:flex-end;gap:3px;border-bottom:1px solid var(--line)}
 .bar{flex:1;min-width:1px;background:var(--accent,var(--cyan));opacity:.6}
 .bar.rec{background:var(--yellow);opacity:1;box-shadow:0 0 10px var(--yellow)}
 .bar.future{opacity:.15}
-.open{align-self:flex-end;color:var(--cyan);font-weight:700;letter-spacing:.14em;font-size:14px}
 .heat{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
 .wd{font-size:11px;color:var(--muted);text-align:center}
-.hcell{height:40px;border:1px solid;display:flex;align-items:flex-start;justify-content:flex-end;padding:3px;font-size:10px}
+.hcell{cursor:crosshair;height:40px;border:1px solid;display:flex;align-items:flex-start;justify-content:flex-end;padding:3px;font-size:10px}
 select{background:var(--card);color:var(--primary-text-color,#e8f9ff);border:1px solid var(--line);padding:8px 10px;font:500 14px Rajdhani,sans-serif;min-height:40px;max-width:100%}
 .rec-row{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid rgba(0,240,255,.12);padding:6px 0}
 .rec-t{font-size:18px;font-weight:600}
 .rec-v{font-size:24px;white-space:nowrap}
 .back{align-self:flex-start;background:transparent;border:0;color:var(--cyan);letter-spacing:.2em;font-size:14px;padding:10px 0;cursor:pointer;min-height:44px}
-.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px}
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px}
 .kpi{gap:4px;padding:18px 20px}
 .kpi b{font-size:32px;font-weight:400}
-.chart{height:260px;display:flex;align-items:flex-end;gap:2px;border-bottom:1px solid var(--line)}
-.chart .bar{opacity:.65}
-.chart .bar.rec{opacity:1}
-.line{width:100%;height:260px;display:block;border-bottom:1px solid var(--line)}
-.legend{display:flex;gap:20px}
-.axis{display:flex;justify-content:space-between}
+.plot{display:flex;gap:10px;height:280px}
+.yaxis{position:relative;width:44px;flex:none;font-size:11px;color:var(--muted)}
+.ylab{position:absolute;right:0;transform:translateY(50%)}
+.area{position:relative;flex:1;border-bottom:1px solid var(--line);border-left:1px solid var(--line)}
+.gline{position:absolute;left:0;right:0;border-top:1px solid rgba(0,240,255,.08)}
+.avgline{position:absolute;left:0;right:0;border-top:1px dashed rgba(252,238,10,.7);z-index:2;pointer-events:none}
+.bars{position:absolute;inset:0 0 0 2px;display:flex;align-items:flex-end;gap:2px}
+.bars .bar{opacity:.7;cursor:crosshair}
+.bars .bar:hover{opacity:1;filter:brightness(1.3)}
+.bars .bar.rec{opacity:1}
+.strips{align-items:stretch;gap:0;z-index:3}
+.strip{flex:1;cursor:crosshair}
+.strip:hover{background:rgba(255,255,255,.06)}
+.lines{position:absolute;inset:0;width:100%;height:100%}
+.legend{display:flex;gap:20px;flex-wrap:wrap;padding-left:54px}
+.xaxis{display:flex;align-items:center;gap:8px;padding-left:54px}
+.xmarks{position:relative;flex:1;height:16px}
+.xlab{position:absolute;transform:translateX(-50%);color:var(--cyan)}
+.xlab::before{content:'';position:absolute;left:50%;top:-6px;height:5px;border-left:1px solid var(--line)}
+.tip{position:fixed;z-index:10;pointer-events:none;background:#07070d;color:var(--cyan);border:1px solid var(--cyan);padding:6px 10px;font-size:13px;white-space:nowrap;box-shadow:0 0 12px rgba(0,240,255,.25)}
+.spark .bar{cursor:crosshair}
+.spark .bar:hover{opacity:1}
 .wheat{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
 .wlabels{display:flex;flex-direction:column;gap:4px}
 .wlabels span{height:22px;line-height:22px}
@@ -650,7 +774,7 @@ select{background:var(--card);color:var(--primary-text-color,#e8f9ff);border:1px
 .wcell{width:22px;height:22px;border:1px solid rgba(0,240,255,.15)}
 .wd-chart{height:160px;display:flex;align-items:flex-end;gap:10px}
 .wd-col{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:6px;min-width:0}
-.wd-bar{width:100%}
+.wd-bar{width:100%;cursor:crosshair}
 .m-row{display:grid;grid-template-columns:84px 1fr 96px 44px;align-items:center;gap:12px}
 .m-track{height:10px;background:rgba(255,255,255,.05)}
 .m-track div{height:100%}
