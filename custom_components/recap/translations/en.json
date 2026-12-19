@@ -35,7 +35,8 @@
           "unit": "Unit (optional)",
           "recap_phrase": "Recap phrase (optional)",
           "states": "States to match (optional)",
-          "labels": "Labels (optional)"
+          "labels": "Labels (optional)",
+          "group": "Group (optional)"
         },
         "data_description": {
           "mode": "How one day is derived from the samples of that day.",
@@ -47,7 +48,8 @@
           "unit": "Shown instead of the entity's unit.",
           "recap_phrase": "Words before the number in the recap story, e.g. \"You slept\" or \"You played\".",
           "states": "For sessions and time: comma-separated states that count, * as wildcard, e.g. larp, vodka, *gimzzy*. Empty means \"on\".",
-          "labels": "Names for matched states in top lists, e.g. larp=GTA VI, vodka=GTA VI, javaw=Minecraft."
+          "labels": "Names for matched states in top lists, e.g. larp=GTA VI, vodka=GTA VI, javaw=Minecraft.",
+          "group": "Trackers with the same group name are shown as one, e.g. Gaming. The group name becomes the shown name, days are added up, colour and phrase come from the first tracker of the group. Only for trackers with the same daily value and unit."
         },
         "description": "Past values are imported once from the recorder: long-term statistics where the sensor has them, otherwise the last days of raw history."
       },
@@ -85,7 +87,8 @@
           "unit": "Unit (optional)",
           "recap_phrase": "Recap phrase (optional)",
           "states": "States to match (optional)",
-          "labels": "Labels (optional)"
+          "labels": "Labels (optional)",
+          "group": "Group (optional)"
         },
         "data_description": {
           "mode": "How one day is derived from the samples of that day.",
@@ -97,7 +100,8 @@
           "unit": "Shown instead of the entity's unit.",
           "recap_phrase": "Words before the number in the recap story, e.g. \"You slept\" or \"You played\".",
           "states": "For sessions and time: comma-separated states that count, * as wildcard, e.g. larp, vodka, *gimzzy*. Empty means \"on\".",
-          "labels": "Names for matched states in top lists, e.g. larp=GTA VI, vodka=GTA VI, javaw=Minecraft."
+          "labels": "Names for matched states in top lists, e.g. larp=GTA VI, vodka=GTA VI, javaw=Minecraft.",
+          "group": "Trackers with the same group name are shown as one, e.g. Gaming. The group name becomes the shown name, days are added up, colour and phrase come from the first tracker of the group. Only for trackers with the same daily value and unit."
         }
       }
     },

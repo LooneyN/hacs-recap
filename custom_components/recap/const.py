@@ -30,6 +30,7 @@ CONF_UNIT = "unit"
 CONF_PHRASE = "recap_phrase"
 CONF_STATES = "states"
 CONF_LABELS = "labels"
+CONF_GROUP = "group"
 
 # How the value of one day is derived from the samples of that day.
 MODE_MAX = "max"  # highest value of the day (daily counters, e.g. steps)

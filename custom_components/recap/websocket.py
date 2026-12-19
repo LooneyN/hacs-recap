@@ -11,6 +11,8 @@ from homeassistant.core import HomeAssistant, callback
 
 from .const import (
     CONF_ATTRIBUTE,
+    CONF_GROUP,
+    CONF_LABELS,
     CONF_PHRASE,
     CONF_UNIT,
     CONF_BAND_HIGH,
@@ -65,6 +67,8 @@ def ws_get_data(
                 "band_low": item.get(CONF_BAND_LOW),
                 "band_high": item.get(CONF_BAND_HIGH),
                 "lower_is_better": item.get(CONF_LOWER_BETTER, False),
+                "group": (item.get(CONF_GROUP) or "").strip(),
+                "labelled": bool(item.get(CONF_LABELS)),
             }
         )
 

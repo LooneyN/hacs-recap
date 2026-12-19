@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.7.2 – 2026-12-19
+
+### Added
+- Level and XP: a player strip on top of the panel shows level, rank (Street Kid → Punk → Merc → Solo → Netrunner → Fixer → Legend), XP bar, the longest running green streak, the latest unlock and the closest next milestone. XP come from showing up and good days, not from raw amounts: +10 per tracker and day with data, +30 for a green day, +10 for a yellow one, +100 per milestone. Calculated from all stored days, so existing history counts.
+- Recap: XP earned in the debrief, plus a level-up card when the period brought a new level.
+- Optional "Group" per tracker: trackers with the same group name are shown as one tracker under that name (tiles, detail view, heatmap, milestones and recap). Their days are added up, top lists combined; colour and phrase come from the first tracker of the group. Only trackers with the same daily value and unit are combined. Data stays stored per tracker, so removing the group loses nothing.
+
+### Fixed
+- Big words and numbers on recap cards (e.g. "SATURDAYS") are no longer cut in the middle: they stay on one line and shrink to fit the card.
+- Hours are shown as h:mm everywhere, also in milestones ("New best day: 14:27 h"), the weekday and month charts, heatmap tooltips, chart legends and the rhythm card.
+- Hall of records: "best day" is said once in the heading ("HALL OF RECORDS · BEST DAYS") instead of after every tracker name.
+- No top list when a tracker only knows one raw state and has no labels (e.g. "playing" for a media player).
+
 ## v0.7.1 – 2026-12-19
 
 ### Added

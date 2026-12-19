@@ -119,6 +119,28 @@ function series(days, mode) {
     .filter((p) => p.v !== null && Number.isFinite(p.v));
 }
 
+// Raw day aggregates of grouped trackers added up (for session counts, minutes, top lists).
+function mergeDays(list) {
+  const out = {};
+  for (const days of list) {
+    for (const [key, agg] of Object.entries(days)) {
+      const o = (out[key] ||= { s: 0, n: 0, mx: null, b: {} });
+      o.s += agg.s || 0;
+      o.n += agg.n || 0;
+      if (agg.mx != null) o.mx = o.mx === null ? agg.mx : Math.max(o.mx, agg.mx);
+      for (const [l, v] of Object.entries(agg.b || {})) o.b[l] = (o.b[l] || 0) + v;
+    }
+  }
+  return out;
+}
+
+// Daily values of grouped trackers added up per day.
+function sumSeries(lists) {
+  const byKey = new Map();
+  for (const pts of lists) for (const p of pts) byKey.set(p.key, (byKey.get(p.key) || 0) + p.v);
+  return [...byKey.keys()].sort().map((key) => ({ key, date: dateOf(key), v: byKey.get(key) }));
+}
+
 function aggregate(points, how) {
   if (!points.length) return null;
   const sum = points.reduce((a, p) => a + p.v, 0);
@@ -378,14 +400,37 @@ class RecapPanel extends HTMLElement {
 
   _trackers() {
     const today = new Date();
-    return this._data.tracked.map((t, i) => {
-      t = { ...t, key: t.key || t.entity_id };
-      const points = series(this._data.days[t.key], t.mode);
+    // Trackers with the same group (and the same daily value and unit) are shown as one.
+    const list = [];
+    const groups = new Map();
+    for (const raw of this._data.tracked) {
+      const t = { ...raw, key: raw.key || raw.entity_id, members: [raw.key || raw.entity_id] };
+      const g = (t.group || "").trim();
+      const head = g && groups.get(g);
+      if (head && head.mode === t.mode && head.unit === t.unit) {
+        head.members.push(t.key);
+        head.labelled = head.labelled || t.labelled;
+        continue;
+      }
+      if (g && !head) {
+        t.key = `group:${g}`;
+        t.name = g;
+        groups.set(g, t);
+      }
+      list.push(t);
+    }
+    return list.map((t, i) => {
+      const daysOf = t.members.map((k) => this._data.days[k] || {});
+      const rawDays = daysOf.length === 1 ? daysOf[0] : mergeDays(daysOf);
+      const points = daysOf.length === 1 ? series(daysOf[0], t.mode) : sumSeries(daysOf.map((d) => series(d, t.mode)));
+      const labels = new Set();
+      for (const agg of Object.values(rawDays)) for (const l of Object.keys(agg.b || {})) labels.add(l);
       return {
         ...t,
         unit: t.mode === "sessions" ? "sessions" : t.unit,
         hasBands: t.band_low != null || t.band_high != null,
-        rawDays: this._data.days[t.key] || {},
+        rawDays,
+        showTop: t.labelled || labels.size > 1,
         accent: ACCENTS[i % ACCENTS.length],
         points,
         first: points.length ? points[0].date : null,
@@ -422,6 +467,18 @@ class RecapPanel extends HTMLElement {
       </div>
       <div id="tip" class="tip mono" role="tooltip" hidden></div>
       ${this._story && this._data ? this._renderStory(this._trackers()) : ""}`;
+    this._fitBig();
+  }
+
+  // Big recap words and numbers stay on one line: shrink them until they fit the card.
+  _fitBig() {
+    for (const el of this.shadowRoot.querySelectorAll(".story .st-big:not(.st-title)")) {
+      let size = parseFloat(getComputedStyle(el).fontSize);
+      while (el.scrollWidth > el.clientWidth && size > 28) {
+        size -= 2;
+        el.style.fontSize = `${size}px`;
+      }
+    }
   }
 
   _renderOverview(trackers) {
@@ -452,6 +509,7 @@ class RecapPanel extends HTMLElement {
         </div>
         <nav class="tabs" aria-label="Period">${tabs}</nav>
       </header>
+      ${this._playerStrip(trackers)}
       ${this._recapBanner(trackers)}
       <h2 class="sec">// TRACKERS</h2>
       <div class="grid">${tiles}</div>
@@ -528,7 +586,7 @@ class RecapPanel extends HTMLElement {
       items = keys.map((k) => {
         const v = months.has(k) ? aggregate(months.get(k), t.month_agg) : null;
         const perDay = months.has(k) ? aggregate(months.get(k), "avg") : null;
-        return { cv: perDay, v, tip: `${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)} · ${fmt(v)} ${t.unit} (${this._aggLabel(t).toLowerCase()})`, future: false };
+        return { cv: perDay, v, tip: `${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)} · ${fmtV(t, v)} ${t.unit} (${this._aggLabel(t).toLowerCase()})`, future: false };
       });
     }
     const max = Math.max(0, ...items.map((i) => i.v ?? 0));
@@ -575,7 +633,7 @@ class RecapPanel extends HTMLElement {
           : `background:${hexA(sel.accent, 0.08 + a * 0.82)};border-color:${hexA(sel.accent, 0.3)};color:${a > 0.55 ? "#07070d" : "#e8f9ff"}`;
       }
       if (isToday) style += ";border-color:#fcee0a";
-      cells += `<div class="hcell mono" style="${style}" data-tip="${shortDate(keyOf(date))} · ${v === undefined ? "no data" : fmt(v) + " " + esc(sel.unit)}">${d}</div>`;
+      cells += `<div class="hcell mono" style="${style}" data-tip="${shortDate(keyOf(date))} · ${v === undefined ? "no data" : fmtV(sel, v) + " " + esc(sel.unit)}">${d}</div>`;
     }
     const options = trackers
       .map((t) => `<option value="${esc(t.key)}" ${t === sel ? "selected" : ""}>${esc(t.name)}</option>`)
@@ -605,9 +663,41 @@ class RecapPanel extends HTMLElement {
     return `<section class="card"><span class="kicker yellow">LATEST UNLOCKS</span>${rows || '<span class="muted">Nothing unlocked yet.</span>'}</section>`;
   }
 
+  _playerStrip(trackers) {
+    const items = xpItems(trackers);
+    const lv = levelOf(items.reduce((a, x) => a + x.xp, 0));
+    const pct = (lv.into / lv.need) * 100;
+    const streaks = trackers.filter((t) => t.ms.streak && t.ms.streak.current > 0).sort((a, b) => b.ms.streak.current - a.ms.streak.current);
+    const s = streaks[0];
+    const latest = trackers.flatMap((t) => t.ms.events.map((e) => ({ e, t }))).sort((a, b) => (a.e.key < b.e.key ? 1 : a.e.key > b.e.key ? -1 : 0))[0];
+    const next = trackers.flatMap((t) => t.ms.next.map((n) => ({ n, t }))).sort((a, b) => b.n.current / b.n.target - a.n.current / a.n.target)[0];
+    const box = (color, label, value, sub) => `
+      <div class="pl-box" style="border-color:${hexA(color, 0.5)}">
+        <span class="mono pl-k" style="color:${color}">${label}</span>
+        <span class="pl-v">${value}</span>
+        ${sub ? `<span class="mono small muted">${sub}</span>` : ""}
+      </div>`;
+    return `
+      <section class="card player">
+        <div class="pl-id">
+          <div class="pl-lvl cut"><span class="mono">LVL</span><b>${pad(lv.level)}</b></div>
+          <div class="pl-xp">
+            <span class="pl-rank">${lv.rank}</span>
+            <div class="pl-track"><div style="width:${pct}%"></div></div>
+            <span class="mono small muted">${fmt(lv.into, 0)} / ${fmt(lv.need, 0)} XP TO LVL ${pad(lv.level + 1)} · ${fmt(lv.xp, 0)} XP TOTAL</span>
+          </div>
+        </div>
+        <div class="pl-boxes">
+          ${box("#fcee0a", "ACTIVE STREAK", s ? `${s.ms.streak.current} green day${s.ms.streak.current === 1 ? "" : "s"}` : "–", s ? esc(s.name) : "no streak running")}
+          ${box("#00f0ff", "LATEST UNLOCK", latest ? esc(latest.e.title) : "–", latest ? `${esc(latest.t.name)} · ${shortDate(latest.e.key)}` : "")}
+          ${box("#b266ff", "NEXT UP", next ? esc(next.n.title) : "–", next ? `${esc(next.t.name)} · ${fmt(Math.min(100, (next.n.current / next.n.target) * 100), 0)}%` : "")}
+        </div>
+      </section>`;
+  }
+
   _progressRow(n, t) {
     const p = Math.min(100, (n.current / n.target) * 100);
-    const left = n.kind === "streak" ? `${n.current} / ${n.target} days` : `${fmt(n.current)} / ${fmtBig(n.target)}`;
+    const left = n.kind === "streak" ? `${n.current} / ${n.target} days` : `${fmtV(t || {}, n.current)} / ${fmtBig(n.target)}`;
     return `
       <div class="nx-row">
         <div class="nx-top"><span class="ms-t">${t ? `<span style="color:${t.accent}">${esc(t.name)}</span> · ` : ""}${esc(n.title)}</span><span class="mono small muted">${fmt(p, 0)}%</span></div>
@@ -779,7 +869,7 @@ class RecapPanel extends HTMLElement {
       const theDays = main.pts.filter((p) => weekdayIdx(p.date) === ti);
       const bars = avg
         .map(
-          (a, i) => `<div class="st-wd"><span class="mono">${fmtAxis(a)}</span><div style="height:${top ? (a / top) * 100 : 0}%;background:${i === ti ? main.t.accent : hexA(main.t.accent, 0.3)};box-shadow:${i === ti ? `0 0 16px ${main.t.accent}` : "none"}"></div><span class="mono muted">${WEEKDAYS[i]}</span></div>`
+          (a, i) => `<div class="st-wd"><span class="mono">${main.t.unit === "h" ? fmtV(main.t, a) : fmtAxis(a)}</span><div style="height:${top ? (a / top) * 100 : 0}%;background:${i === ti ? main.t.accent : hexA(main.t.accent, 0.3)};box-shadow:${i === ti ? `0 0 16px ${main.t.accent}` : "none"}"></div><span class="mono muted">${WEEKDAYS[i]}</span></div>`
         )
         .join("");
       cards.push({
@@ -814,6 +904,25 @@ class RecapPanel extends HTMLElement {
       });
     }
 
+    // XP of the period, and a level-up card if a new level was reached.
+    const xp = xpItems(trackers);
+    const before = levelOf(xp.filter((x) => x.key < startKey).reduce((a, x) => a + x.xp, 0));
+    const earned = xp.filter((x) => x.key >= startKey && x.key < endKey).reduce((a, x) => a + x.xp, 0);
+    const after = levelOf(before.xp + earned);
+    if (after.level > before.level) {
+      cards.push({
+        bg: "radial-gradient(circle at 50% 45%, rgba(255,42,58,.45), transparent 60%), #07070d",
+        html: `
+          <span class="kicker" style="color:#ff2a3a">LEVEL UP // ${label}</span>
+          <div class="st-mid">
+            <span class="st-sub">You reached</span>
+            <span class="st-big glitch" style="color:#ff2a3a">LVL ${pad(after.level)}</span>
+            <span class="st-sub">${after.rank !== before.rank ? `New rank: ${after.rank}` : after.rank} · +${after.level - before.level} level${after.level - before.level === 1 ? "" : "s"}</span>
+          </div>
+          <div class="st-foot"><span class="muted">XP earned</span><span class="mono" style="color:#fcee0a">+${fmt(earned, 0)} XP</span></div>`,
+      });
+    }
+
     // Debrief.
     cards.push({
       bg: "radial-gradient(circle at 50% 40%, rgba(178,102,255,.3), transparent 60%), #07070d",
@@ -824,8 +933,8 @@ class RecapPanel extends HTMLElement {
             const v = aggregate(pts, t.month_agg);
             return `<div><span class="muted">${esc(t.name)}${t.month_agg === "avg" ? " Ø" : ""}</span><span class="mono" style="color:${(t.month_agg === "avg" && band(t, v)) || t.accent}">${fmtV(t, v)} <small>${esc(t.unit)}</small></span></div>`;
           })
-          .join("")}</div>
-        <span class="st-sub">END OF TRANSMISSION</span>`,
+          .join("")}<div><span class="muted">XP earned</span><span class="mono" style="color:#ff2a3a">+${fmt(earned, 0)} <small>XP</small></span></div></div>
+        <span class="st-sub">END OF TRANSMISSION<br><span style="color:#ff2a3a">LVL ${pad(after.level)} · ${after.rank}</span></span>`,
     });
     return cards;
   }
@@ -854,12 +963,12 @@ class RecapPanel extends HTMLElement {
         const top = best(t.points, t);
         return `
         <div class="rec-row">
-          <div class="titles"><span class="rec-t">${esc(t.name)} · best day</span><span class="mono muted small">${top ? longDate(top.key) : "NO DATA YET"}</span></div>
+          <div class="titles"><span class="rec-t">${esc(t.name)}</span><span class="mono muted small">${top ? longDate(top.key) : "NO DATA YET"}</span></div>
           <span class="mono rec-v" style="color:${top ? colorOf(t, top.v) : t.accent}">${fmtV(t, top ? top.v : null)} <small class="muted">${esc(t.unit)}</small></span>
         </div>`;
       })
       .join("");
-    return `<section class="card"><span class="kicker yellow">HALL OF RECORDS</span>${rows}</section>`;
+    return `<section class="card"><span class="kicker yellow">HALL OF RECORDS · BEST DAYS</span>${rows}</section>`;
   }
 
   // ---------- detail view ----------
@@ -899,7 +1008,7 @@ class RecapPanel extends HTMLElement {
         <div class="titles">
           <span class="kicker" style="color:${t.accent}">TRACKER // DAY = ${t.mode.toUpperCase()} · MONTH = ${t.month_agg === "avg" ? "AVERAGE" : "SUM"}</span>
           <h1>${esc(t.name).toUpperCase()}</h1>
-          <span class="mono muted small">${esc(t.entity_id)}${t.attribute ? " · " + esc(t.attribute) : ""}</span>
+          <span class="mono muted small">${t.members.length > 1 ? `GROUP · ${t.members.length} sources` : `${esc(t.entity_id)}${t.attribute ? " · " + esc(t.attribute) : ""}`}</span>
         </div>
         <nav class="tabs" aria-label="Chart type">${chartTabs}</nav>
       </header>
@@ -1000,11 +1109,11 @@ class RecapPanel extends HTMLElement {
     }
     const legend = `<div class="legend mono muted small">${
       kind === "line" ? `<span style="color:${t.accent}">━ 7-DAY AVERAGE</span><span>─ DAILY</span>` : ""
-    }<span style="color:#e8f9ff">┄ Ø ${fmt(avg)} ${esc(t.unit)} OVER THESE ${points.length} DAYS</span>${lines
-      .map((l) => `<span style="color:${l.c}">┄ ${fmt(l.v)}</span>`)
+    }<span style="color:#e8f9ff">┄ Ø ${fmtV(t, avg)} ${esc(t.unit)} OVER THESE ${points.length} DAYS</span>${lines
+      .map((l) => `<span style="color:${l.c}">┄ ${fmtV(t, l.v)}</span>`)
       .join("")}</div>`;
     return `
-      <div class="plot" role="img" aria-label="${esc(t.name)} per day, ${points.length} days, average ${fmt(avg)}">
+      <div class="plot" role="img" aria-label="${esc(t.name)} per day, ${points.length} days, average ${fmtV(t, avg)}">
         <div class="yaxis mono">${labels}</div>
         <div class="area">${grid}${avgLine}${marks}</div>
       </div>
@@ -1057,7 +1166,7 @@ class RecapPanel extends HTMLElement {
             : b
               ? `background:${hexA(b, 0.8)}`
               : `background:${hexA(t.accent, 0.08 + (v / max) * 0.82)}`;
-        col += `<div class="wcell" style="${style}" data-tip="${WEEKDAY_NAMES[i].slice(0, 3)} ${longDate(keyOf(d))} · ${v === undefined ? "no data" : fmt(v) + " " + esc(t.unit)}"></div>`;
+        col += `<div class="wcell" style="${style}" data-tip="${WEEKDAY_NAMES[i].slice(0, 3)} ${longDate(keyOf(d))} · ${v === undefined ? "no data" : fmtV(t, v) + " " + esc(t.unit)}"></div>`;
       }
       cols += `<div class="wcol">${col}</div>`;
     }
@@ -1081,8 +1190,8 @@ class RecapPanel extends HTMLElement {
       .map(
         (a, i) => `
         <div class="wd-col">
-          <span class="mono small">${fmt(a)}</span>
-          <div class="wd-bar" data-tip="${WEEKDAY_NAMES[i]} · Ø ${fmt(a)} ${esc(t.unit)} over ${cnt[i]} days" style="height:${a === null || !max ? 0 : (a / max) * 100}%;background:${t.hasBands ? band(t, a) || "transparent" : a === max ? "#fcee0a" : hexA(t.accent, 0.55)}"></div>
+          <span class="mono small">${fmtV(t, a)}</span>
+          <div class="wd-bar" data-tip="${WEEKDAY_NAMES[i]} · Ø ${fmtV(t, a)} ${esc(t.unit)} over ${cnt[i]} days" style="height:${a === null || !max ? 0 : (a / max) * 100}%;background:${t.hasBands ? band(t, a) || "transparent" : a === max ? "#fcee0a" : hexA(t.accent, 0.55)}"></div>
           <span class="mono small muted">${WEEKDAYS[i]}</span>
         </div>`
       )
@@ -1113,7 +1222,7 @@ class RecapPanel extends HTMLElement {
         <div class="m-row">
           <span class="mono small m-l">${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)}</span>
           <div class="m-track"><div style="width:${max ? (vals[i] / max) * 100 : 0}%;background:${t.hasBands ? band(t, perDay[i]) : vals[i] === max ? "#fcee0a" : t.accent}"></div></div>
-          <span class="mono m-v">${fmt(vals[i])}</span>
+          <span class="mono m-v">${fmtV(t, vals[i])}</span>
           <span class="mono small muted m-d">${months.get(k).length} d</span>
         </div>`
       )
@@ -1135,6 +1244,7 @@ const colorOf = (t, v) => band(t, v) || t.accent;
 
 // Breakdown by label (e.g. hours per game) over some days, biggest first.
 function topLabels(t, points, n = 3) {
+  if (!t.showTop) return []; // a single raw state ("playing") is no list
   const sums = new Map();
   for (const p of points) {
     const b = (t.rawDays[p.key] || {}).b;
@@ -1252,7 +1362,7 @@ function milestones(t, today) {
   pts.forEach((p, i) => {
     if (t.lower_is_better && p.key === todayKey) return; // today is still running
     if (bestDay !== null && i >= MIN_DAYS_FOR_RECORDS && isBetter(t, p.v, bestDay)) {
-      events.push({ key: p.key, kind: "record", title: `New best day: ${fmt(p.v)} ${t.unit}`, value: p.v });
+      events.push({ key: p.key, kind: "record", title: `New best day: ${fmtV(t, p.v)} ${t.unit}`, value: p.v });
     }
     if (bestDay === null || isBetter(t, p.v, bestDay)) bestDay = p.v;
   });
@@ -1269,7 +1379,7 @@ function milestones(t, today) {
     const v = aggregate(months.get(k), t.month_agg);
     if (bestMonth !== null && i >= 1 && isBetter(t, v, bestMonth)) {
       const last = months.get(k)[months.get(k).length - 1].key;
-      events.push({ key: last, kind: "record", title: `Best month yet: ${MONTHS[Number(k.slice(5, 7)) - 1]} · ${fmt(v)} ${t.unit}`, value: v });
+      events.push({ key: last, kind: "record", title: `Best month yet: ${MONTHS[Number(k.slice(5, 7)) - 1]} · ${fmtV(t, v)} ${t.unit}`, value: v });
     }
     if (bestMonth === null || isBetter(t, v, bestMonth)) bestMonth = v;
   });
@@ -1306,6 +1416,38 @@ function milestones(t, today) {
 
   events.sort((a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
   return { events, next, streak };
+}
+
+// ---------- level & XP ----------
+// XP come from showing up and from good days, never from raw amounts:
+// +10 per tracker and day with data, +30 for a green day, +10 for a yellow one,
+// +100 per unlocked milestone.
+const XP_DAY = 10;
+const XP_BAND = { [BAND.green]: 30, [BAND.yellow]: 10 };
+const XP_MILESTONE = 100;
+const RANKS = [[1, "STREET KID"], [5, "PUNK"], [10, "MERC"], [15, "SOLO"], [20, "NETRUNNER"], [25, "FIXER"], [30, "LEGEND"]];
+
+function xpItems(trackers) {
+  const items = [];
+  for (const t of trackers) {
+    for (const p of t.points) items.push({ key: p.key, xp: XP_DAY + (XP_BAND[band(t, p.v)] || 0) });
+    for (const e of t.ms.events) items.push({ key: e.key, xp: XP_MILESTONE });
+  }
+  return items;
+}
+
+// XP needed to get from level n to n+1 grows with every level.
+const xpStep = (n) => 200 + 100 * n;
+
+function levelOf(xp) {
+  let level = 1;
+  let floor = 0;
+  while (xp >= floor + xpStep(level)) {
+    floor += xpStep(level);
+    level += 1;
+  }
+  const rank = [...RANKS].reverse().find(([from]) => level >= from)[1];
+  return { level, rank, xp, into: xp - floor, need: xpStep(level) };
 }
 
 function fmtBig(v) {
@@ -1450,6 +1592,20 @@ select{background:var(--card);color:var(--primary-text-color,#e8f9ff);border:1px
 .streak{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .streak b{display:block;font-size:30px;font-weight:400}
 .streak small{font-size:11px;letter-spacing:.08em}
+.card.player{flex-direction:row;flex-wrap:wrap;gap:24px 32px;align-items:center;padding:20px 26px;margin-bottom:22px;
+  background:linear-gradient(90deg,rgba(255,42,58,.14),rgba(13,13,22,.95) 45%);border-color:rgba(255,42,58,.45)}
+.pl-id{display:flex;align-items:center;gap:18px}
+.pl-lvl{width:76px;height:76px;background:var(--red);color:#07070d;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.pl-lvl span{font-size:11px;letter-spacing:.2em}
+.pl-lvl b{font-family:Rajdhani,sans-serif;font-size:36px;line-height:1}
+.pl-xp{display:flex;flex-direction:column;gap:6px;min-width:260px}
+.pl-rank{font-size:24px;font-weight:700;letter-spacing:.08em}
+.pl-track{height:10px;background:rgba(255,255,255,.06);border:1px solid rgba(255,42,58,.4)}
+.pl-track div{height:100%;background:var(--red);box-shadow:0 0 12px var(--red)}
+.pl-boxes{display:flex;flex-wrap:wrap;gap:12px;flex:1;justify-content:flex-end}
+.pl-box{border:1px solid;padding:10px 16px;display:flex;flex-direction:column;gap:2px;min-width:180px;max-width:280px}
+.pl-k{font-size:12px;letter-spacing:.15em}
+.pl-v{font-size:18px;font-weight:700}
 .cut{clip-path:polygon(0 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%)}
 .banner{background:var(--yellow);color:#07070d;padding:18px 26px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px}
 .banner .kicker{color:#07070d}
@@ -1473,14 +1629,14 @@ select{background:var(--card);color:var(--primary-text-color,#e8f9ff);border:1px
 .st-body.stat .st-mid{margin-top:110px;min-height:190px;justify-content:flex-start}
 .st-body.stat .st-extra{margin-top:24px}
 .st-body.stat .st-foot{margin-top:auto}
-.st-big{font-family:Rajdhani,sans-serif;font-size:80px;line-height:.95;font-weight:700;letter-spacing:.01em;word-break:break-word;font-variant-numeric:tabular-nums}
+.st-big{font-family:Rajdhani,sans-serif;font-size:80px;line-height:.95;font-weight:700;letter-spacing:.01em;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}
 .st-unit{font-size:30px;font-weight:600;margin-left:10px;opacity:.85;white-space:nowrap;word-break:normal}
 .st-chips{display:flex;flex-wrap:wrap;gap:6px}
 .st-chips span{border:1px solid;padding:4px 8px;font:500 14px 'Share Tech Mono',monospace}
 .st-chips span b{font-weight:400;margin-left:4px}
 .st-chips span.on{background:var(--yellow);color:#07070d;border-color:var(--yellow)}
 .st-sub{font-size:22px;font-weight:600}
-.st-title{font-size:58px;word-break:normal}
+.st-title{font-size:58px;white-space:normal}
 .st-tags{display:flex;flex-wrap:wrap;gap:8px}
 .st-tags span{border:1px solid;padding:4px 10px;font:600 14px Rajdhani,sans-serif;letter-spacing:.1em}
 .st-bands{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:10px}
