@@ -28,6 +28,7 @@ CONF_LOWER_BETTER = "lower_is_better"
 CONF_ATTRIBUTE = "attribute"
 CONF_UNIT = "unit"
 CONF_PHRASE = "recap_phrase"
+CONF_STATES = "states"
 
 # How the value of one day is derived from the samples of that day.
 MODE_MAX = "max"  # highest value of the day (daily counters, e.g. steps)
@@ -36,8 +37,10 @@ MODE_MEAN = "mean"  # mean of all samples of the day
 MODE_COUNT = "count"  # number of state changes on that day
 MODE_SESSIONS = "sessions"  # on -> off periods of an on/off entity, with their minutes
 MODE_INCREASE = "increase"  # growth of an ever-rising counter (odometer, play count)
-MODES = [MODE_MAX, MODE_LAST, MODE_MEAN, MODE_INCREASE, MODE_COUNT, MODE_SESSIONS]
-RAW_ONLY_MODES = (MODE_COUNT, MODE_SESSIONS)  # cannot come from long-term statistics
+MODE_TIME = "time"  # hours per day spent in matching states (e.g. a game in the foreground)
+MODES = [MODE_MAX, MODE_LAST, MODE_MEAN, MODE_INCREASE, MODE_COUNT, MODE_SESSIONS, MODE_TIME]
+RAW_ONLY_MODES = (MODE_COUNT, MODE_SESSIONS, MODE_TIME)
+PERIOD_MODES = (MODE_SESSIONS, MODE_TIME)  # cannot come from long-term statistics
 
 # How the days of a month are combined.
 AGG_SUM = "sum"
@@ -52,3 +55,19 @@ def tracker_key(item: dict) -> str:
     """Storage key of a tracker: the entity, plus the attribute when one is read."""
     attr = (item.get(CONF_ATTRIBUTE) or "").strip()
     return f"{item[CONF_ENTITY_ID]}|{attr}" if attr else item[CONF_ENTITY_ID]
+
+
+def parse_states(raw: str | None) -> list[str]:
+    """Comma-separated states to match; empty means "on"."""
+    items = [x.strip().lower() for x in (raw or "").split(",") if x.strip()]
+    return items or ["on"]
+
+
+def state_matches(value: object, patterns: list[str]) -> bool:
+    """Case-insensitive match against the patterns; * and ? work as wildcards."""
+    from fnmatch import fnmatchcase
+
+    if value is None:
+        return False
+    text = str(value).lower()
+    return any(fnmatchcase(text, pat) for pat in patterns)

@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.7.0 – 2026-12-19
+
+### Added
+- New daily mode "Time": hours per day an entity spends in matching states, e.g. a game process in the foreground (`sensor.<pc>_active_process`). Periods running past midnight are split between the days. Imported from the recorder history like sessions.
+- "States to match" per tracker for the time and sessions modes: comma-separated, case-insensitive, `*` and `?` as wildcards (e.g. `larp, vodka, *gimzzy*`). Empty means "on", as before.
+- More entity types can be tracked: switch, media_player, input_select, select.
+
+### Changed
+- Values in hours are shown as h:mm (6:17 h instead of 6,28 h) in tiles, detail view, records, tooltips and the recap.
+- Big numbers use Rajdhani instead of the monospace font, so a comma or colon no longer takes the width of a digit; on recap cards the unit sits right after the number.
+- The rhythm card says what it means: "FRIDAYS were your strongest days: Ø 5.792 steps over 3 Fridays".
+
 ## v0.6.0 – 2026-12-19
 
 The first recap.

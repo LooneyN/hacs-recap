@@ -53,6 +53,8 @@ function dayValue(agg, mode) {
     case "count":
     case "sessions":
       return agg.n;
+    case "time":
+      return agg.s / 60; // stored as minutes per period, shown as hours
     default:
       return agg.mx;
   }
@@ -63,6 +65,21 @@ function fmt(v, digits) {
   const abs = Math.abs(v);
   const d = digits ?? (abs >= 100 ? 0 : abs >= 10 ? 1 : 2);
   return v.toLocaleString("de-DE", { maximumFractionDigits: d });
+}
+
+// A tracker's value as text: hours as h:mm (6:17 instead of 6,28), the rest as numbers.
+function fmtV(t, v) {
+  if (v === null || v === undefined || Number.isNaN(v)) return "–";
+  if ((t.unit || "").toLowerCase() === "h") {
+    let h = Math.floor(v);
+    let m = Math.round((v - h) * 60);
+    if (m === 60) {
+      h += 1;
+      m = 0;
+    }
+    return `${h}:${pad(m)}`;
+  }
+  return fmt(v);
 }
 
 function signedPct(change) {
@@ -476,12 +493,12 @@ class RecapPanel extends HTMLElement {
           <span class="mono muted small">${range.label} ▸</span>
         </div>
         <div class="big-row">
-          <span class="big mono" style="color:${(latest && band(t, latest.v)) || "inherit"}">${fmt(latest ? latest.v : null)}</span>
+          <span class="big" style="color:${(latest && band(t, latest.v)) || "inherit"}">${fmtV(t, latest ? latest.v : null)}</span>
           <span class="muted small">${esc(t.unit)}${latestLabel ? " · " + latestLabel : ""}</span>
         </div>
         <div class="kpis">
-          <div><b class="mono" style="color:${(t.month_agg === "avg" && band(t, value)) || "inherit"}">${fmt(value)}</b><small>${this._aggLabel(t)}</small></div>
-          <div><b class="mono" style="color:${(top && band(t, top.v)) || "#fcee0a"}">${fmt(top ? top.v : null)}</b><small>BEST${top ? " · " + shortDate(top.key) : ""}</small></div>
+          <div><b class="mono" style="color:${(t.month_agg === "avg" && band(t, value)) || "inherit"}">${fmtV(t, value)}</b><small>${this._aggLabel(t)}</small></div>
+          <div><b class="mono" style="color:${(top && band(t, top.v)) || "#fcee0a"}">${fmtV(t, top ? top.v : null)}</b><small>BEST${top ? " · " + shortDate(top.key) : ""}</small></div>
           <div>${changeHtml}<small>${range.prevLabel ? "VS " + range.prevLabel : "DAYS " + cur.length}</small></div>
         </div>
         ${bars}
@@ -726,7 +743,7 @@ class RecapPanel extends HTMLElement {
           mins += t.rawDays[p.key].s;
           n += t.rawDays[p.key].n;
         }
-        extra = `<div class="st-bands"><div style="border-color:${t.accent}"><b class="mono">${fmt(n ? mins / n : null, 0)}</b><small>Ø MIN / SESSION</small></div><div style="border-color:${t.accent}"><b class="mono">${fmt(mins / 60, 1)}</b><small>HOURS IN TOTAL</small></div></div>`;
+        extra = `<div class="st-bands"><div style="border-color:${t.accent}"><b class="mono">${fmt(n ? mins / n : null, 0)}</b><small>Ø MIN / SESSION</small></div><div style="border-color:${t.accent}"><b class="mono">${fmtV({ unit: "h" }, mins / 60)}</b><small>HOURS IN TOTAL</small></div></div>`;
       }
       cards.push({
         bg: `radial-gradient(circle at 20% 85%, ${hexA(t.accent, 0.3)}, transparent 60%), #07070d`,
@@ -734,13 +751,13 @@ class RecapPanel extends HTMLElement {
           <span class="kicker" style="color:${t.accent}">${esc(t.name).toUpperCase()} // ${label}</span>
           <div class="st-mid">
             <span class="st-sub">${esc(storyPhrase(t))}</span>
-            <span class="st-big mono" style="color:${(t.month_agg === "avg" && band(t, value)) || "#e8f9ff"}">${fmt(value)}</span>
-            <span class="st-sub">${esc(t.unit)}${t.month_agg === "avg" ? (storyPhrase(t) === "On average" ? " a day" : " a day on average") : ""}${
-              change === null ? "" : ` · <span style="color:${better ? BAND.green : BAND.red}">${signedPct(change)}</span> vs ${r.prevLabel}`
+            <span class="st-big" style="color:${(t.month_agg === "avg" && band(t, value)) || "#e8f9ff"}">${fmtV(t, value)}<span class="st-unit">${esc(t.unit)}</span></span>
+            <span class="st-sub">${t.month_agg === "avg" ? (storyPhrase(t) === "On average" ? "a day" : "a day on average") : ""}${
+              change === null ? "" : `${t.month_agg === "avg" ? " · " : ""}<span style="color:${better ? BAND.green : BAND.red}">${signedPct(change)}</span> vs ${r.prevLabel}`
             }</span>
           </div>
           ${extra}
-          <div class="st-foot"><span class="muted">Best day</span><span class="mono" style="color:${(top && band(t, top.v)) || "#fcee0a"}">${top ? `${fmt(top.v)} ${esc(t.unit)} · ${shortDate(top.key)}` : "–"}</span></div>`,
+          <div class="st-foot"><span class="muted">Best day</span><span class="mono" style="color:${(top && band(t, top.v)) || "#fcee0a"}">${top ? `${fmtV(t, top.v)} ${esc(t.unit)} · ${shortDate(top.key)}` : "–"}</span></div>`,
       });
     }
 
@@ -756,6 +773,7 @@ class RecapPanel extends HTMLElement {
       const avg = sums.map((x, i) => (cnt[i] ? x / cnt[i] : 0));
       const top = Math.max(...avg);
       const ti = avg.indexOf(top);
+      const theDays = main.pts.filter((p) => weekdayIdx(p.date) === ti);
       const bars = avg
         .map(
           (a, i) => `<div class="st-wd"><span class="mono">${fmtAxis(a)}</span><div style="height:${top ? (a / top) * 100 : 0}%;background:${i === ti ? main.t.accent : hexA(main.t.accent, 0.3)};box-shadow:${i === ti ? `0 0 16px ${main.t.accent}` : "none"}"></div><span class="mono muted">${WEEKDAYS[i]}</span></div>`
@@ -766,9 +784,10 @@ class RecapPanel extends HTMLElement {
         html: `
           <span class="kicker" style="color:${main.t.accent}">YOUR RHYTHM // ${esc(main.t.name).toUpperCase()}</span>
           <div class="st-mid">
-            <span class="st-big mono" style="color:${main.t.accent}">${WEEKDAY_NAMES[ti].toUpperCase()}</span>
-            <span class="st-sub">was your strongest day, with Ø ${fmt(top)} ${esc(main.t.unit)}.</span>
+            <span class="st-big" style="color:${main.t.accent}">${WEEKDAY_NAMES[ti].toUpperCase()}S</span>
+            <span class="st-sub">were your strongest days: Ø ${fmtV(main.t, top)} ${esc(main.t.unit)} over ${theDays.length} ${WEEKDAY_NAMES[ti]}s.</span>
           </div>
+
           <div class="st-chart">${bars}</div>`,
       });
     }
@@ -784,7 +803,7 @@ class RecapPanel extends HTMLElement {
         dark: true,
         html: `
           <span class="kicker">UNLOCKED // ${label}</span>
-          <div class="st-mid"><span class="st-big mono">${unlocked.length}</span><span class="st-sub">milestone${unlocked.length === 1 ? "" : "s"} this ${r.unit}</span></div>
+          <div class="st-mid"><span class="st-big">${unlocked.length}</span><span class="st-sub">milestone${unlocked.length === 1 ? "" : "s"} this ${r.unit}</span></div>
           <div class="st-list">${unlocked
             .slice(0, 6)
             .map(({ e, t }) => `<div><span class="mono">${MS_ICON[e.kind]}</span><span>${esc(e.title)}</span><small class="mono">${esc(t.name)} · ${shortDate(e.key)}</small></div>`)
@@ -800,7 +819,7 @@ class RecapPanel extends HTMLElement {
         <div class="st-rows">${active
           .map(({ t, pts }) => {
             const v = aggregate(pts, t.month_agg);
-            return `<div><span class="muted">${esc(t.name)}</span><span class="mono" style="color:${(t.month_agg === "avg" && band(t, v)) || t.accent}">${fmt(v)} <small>${esc(t.unit)}${t.month_agg === "avg" ? " Ø" : ""}</small></span></div>`;
+            return `<div><span class="muted">${esc(t.name)}</span><span class="mono" style="color:${(t.month_agg === "avg" && band(t, v)) || t.accent}">${fmtV(t, v)} <small>${esc(t.unit)}${t.month_agg === "avg" ? " Ø" : ""}</small></span></div>`;
           })
           .join("")}</div>
         <span class="st-sub">END OF TRANSMISSION</span>`,
@@ -833,7 +852,7 @@ class RecapPanel extends HTMLElement {
         return `
         <div class="rec-row">
           <div class="titles"><span class="rec-t">${esc(t.name)} · best day</span><span class="mono muted small">${top ? longDate(top.key) : "NO DATA YET"}</span></div>
-          <span class="mono rec-v" style="color:${top ? colorOf(t, top.v) : t.accent}">${fmt(top ? top.v : null)} <small class="muted">${esc(t.unit)}</small></span>
+          <span class="mono rec-v" style="color:${top ? colorOf(t, top.v) : t.accent}">${fmtV(t, top ? top.v : null)} <small class="muted">${esc(t.unit)}</small></span>
         </div>`;
       })
       .join("");
@@ -857,11 +876,11 @@ class RecapPanel extends HTMLElement {
     const change = pct(avg(thisMonth), avg(lastMonth));
     const top = best(pts, t);
     const kpis = [
-      [monthNow ? `${mRange.label} SO FAR` : mRange.label, fmt(aggregate(thisMonth, t.month_agg)), `${thisMonth.length} days · Ø ${fmt(avg(thisMonth))}`, (t.month_agg === "avg" && band(t, avg(thisMonth))) || "#e8f9ff"],
-      [mRange.prevLabel, fmt(aggregate(lastMonth, t.month_agg)), `Ø ${fmt(avg(lastMonth))} / day`, (t.month_agg === "avg" && band(t, avg(lastMonth))) || "#e8f9ff"],
-      ["RECORD DAY", fmt(top ? top.v : null), top ? longDate(top.key) : "–", (top && band(t, top.v)) || "#fcee0a"],
+      [monthNow ? `${mRange.label} SO FAR` : mRange.label, fmtV(t, aggregate(thisMonth, t.month_agg)), `${thisMonth.length} days · Ø ${fmtV(t, avg(thisMonth))}`, (t.month_agg === "avg" && band(t, avg(thisMonth))) || "#e8f9ff"],
+      [mRange.prevLabel, fmtV(t, aggregate(lastMonth, t.month_agg)), `Ø ${fmtV(t, avg(lastMonth))} / day`, (t.month_agg === "avg" && band(t, avg(lastMonth))) || "#e8f9ff"],
+      ["RECORD DAY", fmtV(t, top ? top.v : null), top ? longDate(top.key) : "–", (top && band(t, top.v)) || "#fcee0a"],
       [`${mRange.label} VS ${mRange.prevLabel}`, signedPct(change), "Ø per day", change === null ? "#e8f9ff" : change >= 0 ? "#7dff6a" : "#ff2a3a"],
-      [t.first ? `SINCE ${shortDate(keyOf(t.first))}` : "SINCE", fmt(aggregate(pts, t.month_agg)), `${pts.length} days tracked`, t.accent],
+      [t.first ? `SINCE ${shortDate(keyOf(t.first))}` : "SINCE", fmtV(t, aggregate(pts, t.month_agg)), `${pts.length} days tracked`, t.accent],
       ...this._sessionKpis(t, thisMonth, mRange),
     ]
       .map(([l, v, s, c]) => `<div class="card kpi"><span class="kicker muted">${l}</span><b class="mono" style="color:${c}">${v}</b><small class="muted">${esc(s)}</small></div>`)
@@ -986,7 +1005,7 @@ class RecapPanel extends HTMLElement {
 
   _tip(p, t) {
     const day = WEEKDAY_NAMES[weekdayIdx(p.date)].slice(0, 3);
-    let text = `${day} ${longDate(p.key)} · ${fmt(p.v)} ${t.unit}`;
+    let text = `${day} ${longDate(p.key)} · ${fmtV(t, p.v)} ${t.unit}`;
     if (t.mode === "sessions") {
       const agg = t.rawDays[p.key];
       if (agg) text += ` · ${fmt(agg.s, 0)} min`;
@@ -1324,7 +1343,7 @@ h1{margin:0;font-size:60px;line-height:1;font-weight:700;letter-spacing:.08em}
 .tile-hit:focus-visible{outline:2px solid var(--cyan);outline-offset:-4px}
 .tile-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
 .big-row{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
-.big{font-size:34px;line-height:1}
+.big{font-family:Rajdhani,sans-serif;font-weight:700;font-size:38px;line-height:1;font-variant-numeric:tabular-nums}
 .kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .kpis b{display:block;font-size:17px;font-weight:400}
 .kpis small{color:var(--muted);font-size:11px;letter-spacing:.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
@@ -1410,7 +1429,12 @@ select{background:var(--card);color:var(--primary-text-color,#e8f9ff);border:1px
 .st-top{position:absolute;top:28px;left:20px;right:20px;display:flex;justify-content:space-between;font-size:12px;letter-spacing:.2em;color:var(--muted);z-index:3}
 .st-body{position:absolute;inset:0;padding:86px 30px 44px;display:flex;flex-direction:column;justify-content:space-between;gap:18px}
 .st-mid{display:flex;flex-direction:column;gap:10px}
-.st-big{font-size:72px;line-height:.95;font-weight:700;letter-spacing:.02em;word-break:break-word}
+.st-big{font-family:Rajdhani,sans-serif;font-size:80px;line-height:.95;font-weight:700;letter-spacing:.01em;word-break:break-word;font-variant-numeric:tabular-nums}
+.st-unit{font-size:30px;font-weight:600;margin-left:10px;opacity:.85}
+.st-chips{display:flex;flex-wrap:wrap;gap:6px}
+.st-chips span{border:1px solid;padding:4px 8px;font:500 14px 'Share Tech Mono',monospace}
+.st-chips span b{font-weight:400;margin-left:4px}
+.st-chips span.on{background:var(--yellow);color:#07070d;border-color:var(--yellow)}
 .st-sub{font-size:22px;font-weight:600}
 .st-title{font-size:58px;word-break:normal}
 .st-tags{display:flex;flex-wrap:wrap;gap:8px}

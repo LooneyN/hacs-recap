@@ -23,20 +23,24 @@ from .const import (
     CONF_ATTRIBUTE,
     CONF_ENTITY_ID,
     CONF_MODE,
+    CONF_STATES,
     CONF_TRACKED,
     DEFAULT_MODE,
     DOMAIN,
     MODE_COUNT,
     MODE_SESSIONS,
+    PERIOD_MODES,
     RAW_ONLY_MODES,
     PANEL_COMPONENT,
     PANEL_ICON,
     PANEL_TITLE,
     PANEL_URL,
     STATIC_URL,
+    parse_states,
+    state_matches,
     tracker_key,
 )
-from .importer import async_import_history
+from .importer import async_import_history, split_by_day
 from .store import RecapStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -72,6 +76,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "entity_id": t[CONF_ENTITY_ID],
             "attribute": (t.get(CONF_ATTRIBUTE) or "").strip() or None,
             "mode": t.get(CONF_MODE, DEFAULT_MODE),
+            "match": parse_states(t.get(CONF_STATES)),
         }
         for t in tracked
     ]
@@ -87,8 +92,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     @callback
     def _record(t: dict[str, Any], raw: Any) -> None:
         day_key = dt_util.now().date().isoformat()
-        if t["mode"] == MODE_SESSIONS:
-            return  # sessions are recorded when they end, see _state_changed
+        if t["mode"] in PERIOD_MODES:
+            return  # periods are recorded when they end, see _state_changed
         if t["mode"] == MODE_COUNT:
             # Count every change; the actual value does not matter.
             store.record(t["key"], day_key, 1.0)
@@ -107,12 +112,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             new_val, old_val = _source(t, new_state), _source(t, old_state)
             if old_state is not None and new_val == old_val:
                 continue  # nothing this tracker reads has changed
-            if t["mode"] == MODE_SESSIONS:
-                # A session ends when the value leaves "on"; it started when it got there.
-                if old_state is not None and old_val == "on":
-                    minutes = (new_state.last_changed - old_state.last_changed).total_seconds() / 60
-                    day_key = dt_util.as_local(old_state.last_changed).date().isoformat()
-                    store.record(t["key"], day_key, round(minutes, 1))
+            if t["mode"] in PERIOD_MODES:
+                # A period ends when the value stops matching (or changes to another
+                # matching one); it started when the old value was set.
+                if old_state is not None and state_matches(old_val, t["match"]):
+                    start, end = old_state.last_changed, new_state.last_changed
+                    if t["mode"] == MODE_SESSIONS:
+                        minutes = (end - start).total_seconds() / 60
+                        day_key = dt_util.as_local(start).date().isoformat()
+                        store.record(t["key"], day_key, round(minutes, 1))
+                    else:
+                        for day_key, minutes in split_by_day(start, end):
+                            store.record(t["key"], day_key, round(minutes, 2))
                 continue
             _record(t, new_val)
 
@@ -131,7 +142,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if t["key"] in store.imported:
                 continue
             try:
-                days = await async_import_history(hass, t["entity_id"], t["mode"], t["attribute"])
+                days = await async_import_history(
+                    hass, t["entity_id"], t["mode"], t["attribute"], t["match"]
+                )
             except Exception:  # noqa: BLE001 - never break setup over an import
                 _LOGGER.exception("History import failed for %s", t["key"])
                 continue

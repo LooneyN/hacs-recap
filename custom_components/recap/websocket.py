@@ -24,6 +24,7 @@ from .const import (
     DEFAULT_MODE,
     DEFAULT_MONTH_AGG,
     DOMAIN,
+    MODE_TIME,
     tracker_key,
 )
 
@@ -57,7 +58,8 @@ def ws_get_data(
                 "entity_id": entity_id,
                 "attribute": attribute,
                 "name": item.get(CONF_NAME) or attrs.get("friendly_name") or entity_id,
-                "unit": item.get(CONF_UNIT) or ("" if attribute else attrs.get("unit_of_measurement", "")),
+                "unit": item.get(CONF_UNIT)
+                or ("h" if item.get(CONF_MODE) == MODE_TIME else "" if attribute else attrs.get("unit_of_measurement", "")),
                 "mode": item.get(CONF_MODE, DEFAULT_MODE),
                 "month_agg": item.get(CONF_MONTH_AGG, DEFAULT_MONTH_AGG),
                 "band_low": item.get(CONF_BAND_LOW),

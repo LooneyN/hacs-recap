@@ -33,7 +33,8 @@
           "lower_is_better": "Lower values are better",
           "attribute": "Attribute (optional)",
           "unit": "Unit (optional)",
-          "recap_phrase": "Recap phrase (optional)"
+          "recap_phrase": "Recap phrase (optional)",
+          "states": "States to match (optional)"
         },
         "data_description": {
           "mode": "How one day is derived from the samples of that day.",
@@ -43,7 +44,8 @@
           "lower_is_better": "Turn on for things you want less of, e.g. screen time.",
           "attribute": "Read this attribute instead of the state, e.g. play_count.",
           "unit": "Shown instead of the entity's unit.",
-          "recap_phrase": "Words before the number in the recap story, e.g. \"You slept\" or \"You played\"."
+          "recap_phrase": "Words before the number in the recap story, e.g. \"You slept\" or \"You played\".",
+          "states": "For sessions and time: comma-separated states that count, * as wildcard, e.g. larp, vodka, *gimzzy*. Empty means \"on\"."
         },
         "description": "Past values are imported once from the recorder: long-term statistics where the sensor has them, otherwise the last days of raw history."
       },
@@ -79,7 +81,8 @@
           "lower_is_better": "Lower values are better",
           "attribute": "Attribute (optional)",
           "unit": "Unit (optional)",
-          "recap_phrase": "Recap phrase (optional)"
+          "recap_phrase": "Recap phrase (optional)",
+          "states": "States to match (optional)"
         },
         "data_description": {
           "mode": "How one day is derived from the samples of that day.",
@@ -89,7 +92,8 @@
           "lower_is_better": "Turn on for things you want less of, e.g. screen time.",
           "attribute": "Read this attribute instead of the state, e.g. play_count.",
           "unit": "Shown instead of the entity's unit.",
-          "recap_phrase": "Words before the number in the recap story, e.g. \"You slept\" or \"You played\"."
+          "recap_phrase": "Words before the number in the recap story, e.g. \"You slept\" or \"You played\".",
+          "states": "For sessions and time: comma-separated states that count, * as wildcard, e.g. larp, vodka, *gimzzy*. Empty means \"on\"."
         }
       }
     },
@@ -104,8 +108,9 @@
         "last": "Last value of the day (e.g. hours slept)",
         "mean": "Mean of the day",
         "count": "Number of state changes",
-        "sessions": "Sessions of an on/off entity, with duration (e.g. input_boolean)",
-        "increase": "Growth during the day (for counters that only go up, e.g. odometer, play count)"
+        "sessions": "Sessions: periods in matching states, counted (e.g. input_boolean)",
+        "increase": "Growth during the day (for counters that only go up, e.g. odometer, play count)",
+        "time": "Time: hours per day in matching states (e.g. a game in the foreground)"
       }
     },
     "month_agg": {

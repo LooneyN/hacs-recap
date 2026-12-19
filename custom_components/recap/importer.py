@@ -11,7 +11,7 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .const import MODE_COUNT, MODE_SESSIONS, RAW_ONLY_MODES
+from .const import MODE_COUNT, MODE_SESSIONS, MODE_TIME, RAW_ONLY_MODES, state_matches
 from .store import update_day
 
 _LOGGER = logging.getLogger(__name__)
@@ -58,8 +58,21 @@ def days_from_statistics(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]
     return days
 
 
+def split_by_day(start: Any, end: Any) -> list[tuple[str, float]]:
+    """Minutes between start and end, cut at local midnights: [(day, minutes)]."""
+    out = []
+    cur = dt_util.as_local(start)
+    end = dt_util.as_local(end)
+    while cur < end:
+        midnight = dt_util.start_of_local_day(cur.date() + timedelta(days=1))
+        stop = min(end, midnight)
+        out.append((cur.date().isoformat(), (stop - cur).total_seconds() / 60))
+        cur = stop
+    return out
+
+
 def days_from_states(
-    states: list[Any], mode: str, attribute: str | None = None
+    states: list[Any], mode: str, attribute: str | None = None, match: list[str] | None = None
 ) -> dict[str, dict[str, Any]]:
     """Build day aggregates from raw state changes (or one attribute of them)."""
     days: dict[str, dict[str, Any]] = {}
@@ -67,16 +80,24 @@ def days_from_states(
     def val(state: Any) -> Any:
         return state.attributes.get(attribute) if attribute else state.state
 
-    if mode == MODE_SESSIONS:
+    if mode in (MODE_SESSIONS, MODE_TIME):
+        # Periods while the value matches. Sessions: one sample per period, on its
+        # start day. Time: the minutes, split at midnight. A period still running
+        # at the end is left to live tracking.
+        patterns = match or ["on"]
         start = None
         for state in states:
-            if val(state) == "on":
-                if start is None:
-                    start = state.last_changed
-            elif start is not None:
-                minutes = (state.last_changed - start).total_seconds() / 60
-                key = dt_util.as_local(start).date().isoformat()
-                days[key] = update_day(days.get(key), round(minutes, 1))
+            inside = state_matches(val(state), patterns)
+            if inside and start is None:
+                start = state.last_changed
+            elif not inside and start is not None:
+                if mode == MODE_SESSIONS:
+                    minutes = (state.last_changed - start).total_seconds() / 60
+                    key = dt_util.as_local(start).date().isoformat()
+                    days[key] = update_day(days.get(key), round(minutes, 1))
+                else:
+                    for key, minutes in split_by_day(start, state.last_changed):
+                        days[key] = update_day(days.get(key), round(minutes, 2))
                 start = None
         return days
     previous = object()
@@ -99,7 +120,11 @@ def days_from_states(
 
 
 async def async_import_history(
-    hass: HomeAssistant, entity_id: str, mode: str, attribute: str | None = None
+    hass: HomeAssistant,
+    entity_id: str,
+    mode: str,
+    attribute: str | None = None,
+    match: list[str] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Return day aggregates for everything the recorder still knows.
 
@@ -154,7 +179,7 @@ async def async_import_history(
                 include_start_time_state=False,
             )
         )
-    days.update(days_from_states(states.get(entity_id, []), mode, attribute))
+    days.update(days_from_states(states.get(entity_id, []), mode, attribute, match))
 
     _LOGGER.debug("Imported %s days for %s", len(days), entity_id)
     return days
