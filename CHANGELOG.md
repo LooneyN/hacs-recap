@@ -9,3 +9,6 @@ First version.
 - Options flow to add and remove tracked sensors, with daily mode (max / last / mean / count) and monthly aggregation (sum / average).
 - Own persistent storage of daily aggregates (`.storage/recap.data`), saved with a delay and on shutdown.
 - Websocket command `recap/get_data` for the panel.
+
+### Docs
+- Installation steps use the Home Assistant Marketplace (former HACS).

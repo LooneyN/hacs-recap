@@ -19,7 +19,7 @@ Per sensor you also choose whether a month is the **sum** of its days or the **a
 
 ## Installation
 
-HACS → Custom repositories → add this repo as *Integration* → install → restart Home Assistant → add the integration **Recap**.
+Settings → Marketplace → Custom repositories → add this repo as *Integration* → install → add the integration **Recap**.
 
 ---
 
