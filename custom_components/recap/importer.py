@@ -11,8 +11,8 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .const import MODE_COUNT, MODE_SESSIONS, MODE_TIME, RAW_ONLY_MODES, state_matches
-from .store import update_day
+from .const import MODE_COUNT, MODE_SESSIONS, MODE_TIME, RAW_ONLY_MODES, label_for, state_matches
+from .store import add_label, update_day
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,7 +72,11 @@ def split_by_day(start: Any, end: Any) -> list[tuple[str, float]]:
 
 
 def days_from_states(
-    states: list[Any], mode: str, attribute: str | None = None, match: list[str] | None = None
+    states: list[Any],
+    mode: str,
+    attribute: str | None = None,
+    match: list[str] | None = None,
+    labels: dict[str, str] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Build day aggregates from raw state changes (or one attribute of them)."""
     days: dict[str, dict[str, Any]] = {}
@@ -80,25 +84,37 @@ def days_from_states(
     def val(state: Any) -> Any:
         return state.attributes.get(attribute) if attribute else state.state
 
+    def when(state: Any) -> Any:
+        # An attribute-only update keeps last_changed; last_updated is when it happened.
+        return state.last_updated if attribute else state.last_changed
+
     if mode in (MODE_SESSIONS, MODE_TIME):
         # Periods while the value matches. Sessions: one sample per period, on its
         # start day. Time: the minutes, split at midnight. A period still running
         # at the end is left to live tracking.
         patterns = match or ["on"]
+        labels = labels or {}
         start = None
+        current = None
+
+        def close(end: Any) -> None:
+            label = label_for(current, labels) if patterns != ["on"] else None
+            if mode == MODE_SESSIONS:
+                minutes = (end - start).total_seconds() / 60
+                key = dt_util.as_local(start).date().isoformat()
+                days[key] = add_label(update_day(days.get(key), round(minutes, 1)), label, round(minutes, 1))
+            else:
+                for key, minutes in split_by_day(start, end):
+                    days[key] = add_label(update_day(days.get(key), round(minutes, 2)), label, round(minutes, 2))
+
         for state in states:
-            inside = state_matches(val(state), patterns)
-            if inside and start is None:
-                start = state.last_changed
-            elif not inside and start is not None:
-                if mode == MODE_SESSIONS:
-                    minutes = (state.last_changed - start).total_seconds() / 60
-                    key = dt_util.as_local(start).date().isoformat()
-                    days[key] = update_day(days.get(key), round(minutes, 1))
-                else:
-                    for key, minutes in split_by_day(start, state.last_changed):
-                        days[key] = update_day(days.get(key), round(minutes, 2))
+            value = val(state)
+            inside = state_matches(value, patterns)
+            if start is not None and value != current:
+                close(when(state))  # left the period, or moved to another matching value
                 start = None
+            if inside and start is None:
+                start, current = when(state), value
         return days
     previous = object()
     for state in states:
@@ -114,7 +130,7 @@ def days_from_states(
             value = _to_float(current)
             if value is None:
                 continue
-        key = dt_util.as_local(state.last_changed).date().isoformat()
+        key = dt_util.as_local(when(state)).date().isoformat()
         days[key] = update_day(days.get(key), value)
     return days
 
@@ -125,6 +141,7 @@ async def async_import_history(
     mode: str,
     attribute: str | None = None,
     match: list[str] | None = None,
+    labels: dict[str, str] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Return day aggregates for everything the recorder still knows.
 
@@ -179,7 +196,7 @@ async def async_import_history(
                 include_start_time_state=False,
             )
         )
-    days.update(days_from_states(states.get(entity_id, []), mode, attribute, match))
+    days.update(days_from_states(states.get(entity_id, []), mode, attribute, match, labels))
 
     _LOGGER.debug("Imported %s days for %s", len(days), entity_id)
     return days

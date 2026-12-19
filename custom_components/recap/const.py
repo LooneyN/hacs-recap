@@ -29,6 +29,7 @@ CONF_ATTRIBUTE = "attribute"
 CONF_UNIT = "unit"
 CONF_PHRASE = "recap_phrase"
 CONF_STATES = "states"
+CONF_LABELS = "labels"
 
 # How the value of one day is derived from the samples of that day.
 MODE_MAX = "max"  # highest value of the day (daily counters, e.g. steps)
@@ -52,9 +53,20 @@ DEFAULT_MONTH_AGG = AGG_SUM
 
 
 def tracker_key(item: dict) -> str:
-    """Storage key of a tracker: the entity, plus the attribute when one is read."""
+    """Storage key of a tracker.
+
+    The entity, plus the attribute when one is read, plus the matched states for
+    the time and sessions modes when they are not the default "on" — so one
+    entity can feed several trackers (e.g. one per game on the active process).
+    """
+    key = item[CONF_ENTITY_ID]
     attr = (item.get(CONF_ATTRIBUTE) or "").strip()
-    return f"{item[CONF_ENTITY_ID]}|{attr}" if attr else item[CONF_ENTITY_ID]
+    if attr:
+        key = f"{key}|{attr}"
+    states = parse_states(item.get(CONF_STATES))
+    if states != ["on"]:
+        key = f"{key}#{','.join(sorted(states))}"
+    return key
 
 
 def parse_states(raw: str | None) -> list[str]:
@@ -71,3 +83,19 @@ def state_matches(value: object, patterns: list[str]) -> bool:
         return False
     text = str(value).lower()
     return any(fnmatchcase(text, pat) for pat in patterns)
+
+
+def parse_labels(raw: str | None) -> dict[str, str]:
+    """"larp=GTA VI, javaw=Minecraft" -> {"larp": "GTA VI", "javaw": "Minecraft"}."""
+    out = {}
+    for part in (raw or "").split(","):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            if k.strip() and v.strip():
+                out[k.strip().lower()] = v.strip()
+    return out
+
+
+def label_for(value: object, labels: dict[str, str]) -> str:
+    text = str(value)
+    return labels.get(text.lower(), text)

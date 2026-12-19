@@ -35,6 +35,7 @@ from .const import (
     CONF_PHRASE,
     CONF_REIMPORT,
     CONF_REMOVE,
+    CONF_LABELS,
     CONF_STATES,
     CONF_TRACKED,
     CONF_UNIT,
@@ -94,7 +95,7 @@ class RecapOptionsFlow(OptionsFlow):
         for key in (CONF_BAND_LOW, CONF_BAND_HIGH):
             if user_input.get(key) is not None:
                 item[key] = float(user_input[key])
-        for key in (CONF_ATTRIBUTE, CONF_UNIT, CONF_PHRASE, CONF_STATES):
+        for key in (CONF_ATTRIBUTE, CONF_UNIT, CONF_PHRASE, CONF_STATES, CONF_LABELS):
             if (user_input.get(key) or "").strip():
                 item[key] = user_input[key].strip()
         target = replace_key or tracker_key(item)
@@ -125,6 +126,7 @@ class RecapOptionsFlow(OptionsFlow):
             vol.Optional(CONF_UNIT, default=current.get(CONF_UNIT, "")): TextSelector(),
             vol.Optional(CONF_PHRASE, default=current.get(CONF_PHRASE, "")): TextSelector(),
             vol.Optional(CONF_STATES, default=current.get(CONF_STATES, "")): TextSelector(),
+            vol.Optional(CONF_LABELS, default=current.get(CONF_LABELS, "")): TextSelector(),
             vol.Required(CONF_MODE, default=current.get(CONF_MODE, DEFAULT_MODE)): SelectSelector(
                 SelectSelectorConfig(
                     options=MODES, mode=SelectSelectorMode.DROPDOWN, translation_key="mode"

@@ -745,7 +745,10 @@ class RecapPanel extends HTMLElement {
         }
         extra = `<div class="st-bands"><div style="border-color:${t.accent}"><b class="mono">${fmt(n ? mins / n : null, 0)}</b><small>Ø MIN / SESSION</small></div><div style="border-color:${t.accent}"><b class="mono">${fmtV({ unit: "h" }, mins / 60)}</b><small>HOURS IN TOTAL</small></div></div>`;
       }
+      const top3 = topLabels(t, pts, 3);
+      if (top3.length) extra = `<div class="st-top3"><span class="kicker" style="color:${t.accent}">TOP ${top3.length}</span>${topHtml(t, top3)}</div>`;
       cards.push({
+        cls: "stat",
         bg: `radial-gradient(circle at 20% 85%, ${hexA(t.accent, 0.3)}, transparent 60%), #07070d`,
         html: `
           <span class="kicker" style="color:${t.accent}">${esc(t.name).toUpperCase()} // ${label}</span>
@@ -756,7 +759,7 @@ class RecapPanel extends HTMLElement {
               change === null ? "" : `${t.month_agg === "avg" ? " · " : ""}<span style="color:${better ? BAND.green : BAND.red}">${signedPct(change)}</span> vs ${r.prevLabel}`
             }</span>
           </div>
-          ${extra}
+          <div class="st-extra">${extra}</div>
           <div class="st-foot"><span class="muted">Best day</span><span class="mono" style="color:${(top && band(t, top.v)) || "#fcee0a"}">${top ? `${fmtV(t, top.v)} ${esc(t.unit)} · ${shortDate(top.key)}` : "–"}</span></div>`,
       });
     }
@@ -819,7 +822,7 @@ class RecapPanel extends HTMLElement {
         <div class="st-rows">${active
           .map(({ t, pts }) => {
             const v = aggregate(pts, t.month_agg);
-            return `<div><span class="muted">${esc(t.name)}</span><span class="mono" style="color:${(t.month_agg === "avg" && band(t, v)) || t.accent}">${fmtV(t, v)} <small>${esc(t.unit)}${t.month_agg === "avg" ? " Ø" : ""}</small></span></div>`;
+            return `<div><span class="muted">${esc(t.name)}${t.month_agg === "avg" ? " Ø" : ""}</span><span class="mono" style="color:${(t.month_agg === "avg" && band(t, v)) || t.accent}">${fmtV(t, v)} <small>${esc(t.unit)}</small></span></div>`;
           })
           .join("")}</div>
         <span class="st-sub">END OF TRANSMISSION</span>`,
@@ -838,7 +841,7 @@ class RecapPanel extends HTMLElement {
       <div class="story ${c.dark ? "dark" : ""}" style="background:${c.bg}" role="dialog" aria-label="Recap ${esc(this._periodLabel(this._story.period))}">
         <div class="st-segs">${segs}</div>
         <div class="st-top mono"><span>RECAP // ${esc(this._periodLabel(this._story.period)).toUpperCase()}</span><span>${i + 1} / ${cards.length}</span></div>
-        <div class="st-body">${c.html}</div>
+        <div class="st-body ${c.cls || ""}">${c.html}</div>
         <button class="st-nav st-prev" data-act="story-prev" aria-label="Previous card"></button>
         <button class="st-nav st-next" data-act="story-next" aria-label="Next card"></button>
         <button class="st-close" data-act="story-close" aria-label="Close recap">✕</button>
@@ -918,6 +921,12 @@ class RecapPanel extends HTMLElement {
           t.hasBands ? "" : '<span class="muted small">Set colour limits under Configure → Edit a tracker to get green-day streaks.</span>'
         }</section>
       </div>
+      ${(() => {
+        const items = topLabels(t, within(pts, mRange.start, mRange.end), 5);
+        return items.length
+          ? `<h2 class="sec">// TOP · ${mRange.label}</h2><section class="card">${topHtml(t, items)}</section>`
+          : "";
+      })()}
       <h2 class="sec">// PATTERNS</h2>
       <div class="grid2">
         ${this._weekdayCard(pts, t)}
@@ -1123,6 +1132,37 @@ function band(t, v) {
 }
 
 const colorOf = (t, v) => band(t, v) || t.accent;
+
+// Breakdown by label (e.g. hours per game) over some days, biggest first.
+function topLabels(t, points, n = 3) {
+  const sums = new Map();
+  for (const p of points) {
+    const b = (t.rawDays[p.key] || {}).b;
+    if (!b) continue;
+    for (const [label, v] of Object.entries(b)) sums.set(label, (sums.get(label) || 0) + v);
+  }
+  const unit = t.mode === "time" ? 60 : 1; // time is stored in minutes, shown in hours
+  return [...sums.entries()]
+    .map(([label, v]) => ({ label, v: v / unit }))
+    .sort((a, b) => b.v - a.v)
+    .slice(0, n);
+}
+
+function topHtml(t, items) {
+  if (!items.length) return "";
+  const max = items[0].v || 1;
+  const fmtItem = (v) => (t.mode === "time" ? `${fmtV({ unit: "h" }, v)} h` : `${fmt(v, 0)} min`);
+  return `<div class="top3">${items
+    .map(
+      (x, i) => `
+      <div class="top-row">
+        <span class="mono top-n" style="color:${t.accent}">${i + 1}</span>
+        <div class="top-main"><span class="top-l">${esc(x.label)}</span><div class="top-bar"><div style="width:${(x.v / max) * 100}%;background:${t.accent}"></div></div></div>
+        <span class="mono top-v">${fmtItem(x.v)}</span>
+      </div>`
+    )
+    .join("")}</div>`;
+}
 
 // Words before the big number on a tracker's recap card.
 function storyPhrase(t) {
@@ -1429,8 +1469,12 @@ select{background:var(--card);color:var(--primary-text-color,#e8f9ff);border:1px
 .st-top{position:absolute;top:28px;left:20px;right:20px;display:flex;justify-content:space-between;font-size:12px;letter-spacing:.2em;color:var(--muted);z-index:3}
 .st-body{position:absolute;inset:0;padding:86px 30px 44px;display:flex;flex-direction:column;justify-content:space-between;gap:18px}
 .st-mid{display:flex;flex-direction:column;gap:10px}
+.st-body.stat{justify-content:flex-start;gap:0}
+.st-body.stat .st-mid{margin-top:110px;min-height:190px;justify-content:flex-start}
+.st-body.stat .st-extra{margin-top:24px}
+.st-body.stat .st-foot{margin-top:auto}
 .st-big{font-family:Rajdhani,sans-serif;font-size:80px;line-height:.95;font-weight:700;letter-spacing:.01em;word-break:break-word;font-variant-numeric:tabular-nums}
-.st-unit{font-size:30px;font-weight:600;margin-left:10px;opacity:.85}
+.st-unit{font-size:30px;font-weight:600;margin-left:10px;opacity:.85;white-space:nowrap;word-break:normal}
 .st-chips{display:flex;flex-wrap:wrap;gap:6px}
 .st-chips span{border:1px solid;padding:4px 8px;font:500 14px 'Share Tech Mono',monospace}
 .st-chips span b{font-weight:400;margin-left:4px}
@@ -1457,6 +1501,15 @@ select{background:var(--card);color:var(--primary-text-color,#e8f9ff);border:1px
 .st-nav{position:absolute;top:60px;bottom:0;width:50%;background:transparent;border:0;cursor:pointer;z-index:2}
 .st-prev{left:0}.st-next{right:0}
 .st-close{position:absolute;top:44px;right:14px;z-index:4;background:transparent;border:0;color:inherit;font-size:20px;cursor:pointer;width:44px;height:44px}
+.top3{display:flex;flex-direction:column;gap:10px}
+.top-row{display:grid;grid-template-columns:22px 1fr auto;align-items:center;gap:12px}
+.top-n{font-size:20px}
+.top-main{display:flex;flex-direction:column;gap:4px;min-width:0}
+.top-l{font-size:18px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top-bar{height:4px;background:rgba(255,255,255,.06)}
+.top-bar div{height:100%}
+.top-v{font-size:16px;white-space:nowrap}
+.st-top3{display:flex;flex-direction:column;gap:10px}
 .empty{color:var(--muted);padding:48px 0;font-family:'Share Tech Mono',monospace;letter-spacing:.1em;line-height:2}
 @media (max-width:600px){.page{padding:64px 14px 40px}h1{font-size:44px}.grid,.grid2{grid-template-columns:1fr}.big{font-size:40px}}
 `;

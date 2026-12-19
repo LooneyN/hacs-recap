@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.7.1 – 2026-12-19
+
+### Added
+- Top lists: trackers in time or sessions mode with their own "States to match" also store the minutes per matched value (e.g. per game process, or per game name from Steam's `game` attribute). Recap cards show the top 3, the detail view the top 5 of the month.
+- Optional "Labels" per tracker to name matched values in those lists, e.g. `larp=GTA VI, vodka=GTA VI, javaw=Minecraft` (values with the same label are added up).
+
+### Fixed
+- Trackers that read an attribute now use the time of the attribute update (`last_updated`), not of the last state change, both live and in the import. Before, attribute-only updates could land on the wrong day.
+- One entity can now feed several trackers with different "States to match" (e.g. GTA VI and Minecraft both on the active-process sensor). Before, the second one replaced the first. Trackers with states other than "on" get a new storage key (`entity#states`) and import their history again once.
+
+### Changed
+- Recap story: all tracker cards share one fixed layout. Phrase, number, extra boxes and "Best day" sit at the same height on every card, so nothing jumps up and down while clicking through.
+- Debrief: the Ø mark now sits right after the tracker name instead of after the value.
+
 ## v0.7.0 – 2026-12-19
 
 ### Added

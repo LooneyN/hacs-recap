@@ -25,6 +25,14 @@ def update_day(day: dict[str, Any] | None, value: float) -> dict[str, Any]:
     return day
 
 
+def add_label(day: dict[str, Any], label: str | None, value: float) -> dict[str, Any]:
+    """Also keep the value per label (key b), e.g. minutes per game."""
+    if label:
+        b = day.setdefault("b", {})
+        b[label] = round(b.get(label, 0) + value, 2)
+    return day
+
+
 class RecapStore:
     """Holds {entity_id: {"YYYY-MM-DD": aggregate}} and persists it."""
 
@@ -39,9 +47,9 @@ class RecapStore:
             self.days = data.get("days", {})
             self.imported = set(data.get("imported", []))
 
-    def record(self, entity_id: str, day_key: str, value: float) -> None:
+    def record(self, entity_id: str, day_key: str, value: float, label: str | None = None) -> None:
         per_entity = self.days.setdefault(entity_id, {})
-        per_entity[day_key] = update_day(per_entity.get(day_key), value)
+        per_entity[day_key] = add_label(update_day(per_entity.get(day_key), value), label, value)
         self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
 
     def merge_import(self, entity_id: str, days: dict[str, dict[str, Any]]) -> int:
