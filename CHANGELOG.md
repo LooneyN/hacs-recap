@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.7.3 – 2026-12-19
+
+### Changed
+- Levels need more XP the higher you get (steeper curve), so a year of history no longer lands you near the top rank.
+- The yellow "recap is ready" banner sits at the very top of the panel, above the header.
+- README: notes that this is a personal project, the Claude disclaimer, all features and modes, and screenshots with demo data.
+
+### Fixed
+- No total milestones for averaged trackers (e.g. "2.000 h" of sleep in total).
+
 ## v0.7.2 – 2026-12-19
 
 ### Added

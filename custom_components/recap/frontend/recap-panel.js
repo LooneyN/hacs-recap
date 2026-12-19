@@ -493,6 +493,7 @@ class RecapPanel extends HTMLElement {
     ).join("");
     const tiles = trackers.map((t) => this._tile(t, today, anchor)).join("");
     return `
+      ${this._recapBanner(trackers)}
       <header class="head">
         <div class="titles">
           <span class="kicker red">NIGHT CITY OS // PERSONAL LOG</span>
@@ -510,7 +511,6 @@ class RecapPanel extends HTMLElement {
         <nav class="tabs" aria-label="Period">${tabs}</nav>
       </header>
       ${this._playerStrip(trackers)}
-      ${this._recapBanner(trackers)}
       <h2 class="sec">// TRACKERS</h2>
       <div class="grid">${tiles}</div>
       <h2 class="sec">// MILESTONES</h2>
@@ -1341,8 +1341,9 @@ function milestones(t, today) {
   const todayKey = keyOf(today);
 
   // 1. Totals, all time and (once there is history from earlier years) this year.
-  //    Not for trackers where less is better: piling up screen time is no milestone.
-  if (!t.lower_is_better) {
+  //    Not for trackers where less is better (piling up screen time is no milestone),
+  //    nor for averaged ones (2.000 hours of sleep in total says nothing).
+  if (!t.lower_is_better && t.month_agg !== "avg") {
   const allTime = totalEvents(pts, totalTiers(pts, pts.reduce((a, p) => a + p.v, 0)), "", t);
   events.push(...allTime.events);
   if (allTime.next) next.push({ ...allTime.next, kind: "total" });
@@ -1437,7 +1438,7 @@ function xpItems(trackers) {
 }
 
 // XP needed to get from level n to n+1 grows with every level.
-const xpStep = (n) => 200 + 100 * n;
+const xpStep = (n) => 200 + 50 * n * n;
 
 function levelOf(xp) {
   let level = 1;
