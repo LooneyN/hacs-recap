@@ -23,6 +23,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
+    CONF_ATTRIBUTE,
     CONF_BAND_HIGH,
     CONF_BAND_LOW,
     CONF_EDIT,
@@ -34,12 +35,14 @@ from .const import (
     CONF_REIMPORT,
     CONF_REMOVE,
     CONF_TRACKED,
+    CONF_UNIT,
     DEFAULT_MODE,
     DEFAULT_MONTH_AGG,
     DOMAIN,
     MODE_COUNT,
     MODES,
     MONTH_AGGS,
+    tracker_key,
 )
 
 _TRACKABLE_DOMAINS = ["sensor", "input_number", "number", "counter", "input_boolean", "binary_sensor"]
@@ -75,7 +78,9 @@ class RecapOptionsFlow(OptionsFlow):
             step_id="init", menu_options=["add", "edit", "remove", "reimport"]
         )
 
-    def _save_tracker(self, entity_id: str, user_input: dict[str, Any]) -> ConfigFlowResult:
+    def _save_tracker(
+        self, entity_id: str, user_input: dict[str, Any], replace_key: str | None = None
+    ) -> ConfigFlowResult:
         """Insert or replace one tracker, keeping the order of the others."""
         item = {
             CONF_ENTITY_ID: entity_id,
@@ -87,9 +92,13 @@ class RecapOptionsFlow(OptionsFlow):
         for key in (CONF_BAND_LOW, CONF_BAND_HIGH):
             if user_input.get(key) is not None:
                 item[key] = float(user_input[key])
+        for key in (CONF_ATTRIBUTE, CONF_UNIT):
+            if (user_input.get(key) or "").strip():
+                item[key] = user_input[key].strip()
+        target = replace_key or tracker_key(item)
         tracked = list(self.config_entry.options.get(CONF_TRACKED, []))
         for i, t in enumerate(tracked):
-            if t[CONF_ENTITY_ID] == entity_id:
+            if tracker_key(t) == target:
                 tracked[i] = item
                 break
         else:
@@ -110,6 +119,8 @@ class RecapOptionsFlow(OptionsFlow):
         number = NumberSelector(NumberSelectorConfig(mode=NumberSelectorMode.BOX, step="any"))
         return {
             vol.Optional(CONF_NAME, default=current.get(CONF_NAME, "")): TextSelector(),
+            vol.Optional(CONF_ATTRIBUTE, default=current.get(CONF_ATTRIBUTE, "")): TextSelector(),
+            vol.Optional(CONF_UNIT, default=current.get(CONF_UNIT, "")): TextSelector(),
             vol.Required(CONF_MODE, default=current.get(CONF_MODE, DEFAULT_MODE)): SelectSelector(
                 SelectSelectorConfig(
                     options=MODES, mode=SelectSelectorMode.DROPDOWN, translation_key="mode"
@@ -158,7 +169,7 @@ class RecapOptionsFlow(OptionsFlow):
             {
                 vol.Required(CONF_EDIT): SelectSelector(
                     SelectSelectorConfig(
-                        options=[t[CONF_ENTITY_ID] for t in tracked],
+                        options=[tracker_key(t) for t in tracked],
                         mode=SelectSelectorMode.LIST,
                     )
                 )
@@ -170,12 +181,12 @@ class RecapOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Change name, modes and colour bands of one tracker."""
-        if user_input is not None:
-            return self._save_tracker(self._edit_entity, user_input)
         current = next(
-            (t for t in self.config_entry.options.get(CONF_TRACKED, []) if t[CONF_ENTITY_ID] == self._edit_entity),
+            (t for t in self.config_entry.options.get(CONF_TRACKED, []) if tracker_key(t) == self._edit_entity),
             {},
         )
+        if user_input is not None:
+            return self._save_tracker(current[CONF_ENTITY_ID], user_input, replace_key=self._edit_entity)
         return self.async_show_form(
             step_id="edit_tracker",
             data_schema=vol.Schema(self._tracker_fields(current)),
@@ -190,7 +201,7 @@ class RecapOptionsFlow(OptionsFlow):
             return self.async_abort(reason="nothing_tracked")
         if user_input is not None:
             drop = set(user_input.get(CONF_REMOVE, []))
-            kept = [t for t in tracked if t[CONF_ENTITY_ID] not in drop]
+            kept = [t for t in tracked if tracker_key(t) not in drop]
             return self.async_create_entry(
                 data={**self.config_entry.options, CONF_TRACKED: kept}
             )
@@ -198,7 +209,7 @@ class RecapOptionsFlow(OptionsFlow):
             {
                 vol.Required(CONF_REMOVE): SelectSelector(
                     SelectSelectorConfig(
-                        options=[t[CONF_ENTITY_ID] for t in tracked],
+                        options=[tracker_key(t) for t in tracked],
                         multiple=True,
                         mode=SelectSelectorMode.LIST,
                     )
@@ -227,7 +238,7 @@ class RecapOptionsFlow(OptionsFlow):
             {
                 vol.Required(CONF_REIMPORT): SelectSelector(
                     SelectSelectorConfig(
-                        options=[t[CONF_ENTITY_ID] for t in tracked],
+                        options=[tracker_key(t) for t in tracked],
                         multiple=True,
                         mode=SelectSelectorMode.LIST,
                     )

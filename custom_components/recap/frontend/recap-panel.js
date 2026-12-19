@@ -77,8 +77,24 @@ function pct(now, before) {
 
 // Days with values for one tracker, as a sorted array of {key, date, v}.
 function series(days, mode) {
-  return Object.keys(days || {})
-    .sort()
+  const keys = Object.keys(days || {}).sort();
+  if (mode === "increase") {
+    // Growth of a rising counter: highest value of the day minus the last value
+    // before it. A drop (counter reset or replaced device) counts from zero.
+    const out = [];
+    let prevLast = null;
+    for (const key of keys) {
+      const agg = days[key];
+      let v;
+      if (prevLast === null) v = agg.mx - agg.f;
+      else if (agg.mn < prevLast) v = agg.mx - agg.mn;
+      else v = agg.mx - prevLast;
+      out.push({ key, date: dateOf(key), v: Math.max(0, v) });
+      prevLast = agg.l;
+    }
+    return out;
+  }
+  return keys
     .map((key) => ({ key, date: dateOf(key), v: dayValue(days[key], mode) }))
     .filter((p) => p.v !== null && Number.isFinite(p.v));
 }
@@ -147,7 +163,7 @@ class RecapPanel extends HTMLElement {
     this._error = null;
     this._period = "month";
     this._chart = "bars";
-    this._detail = null; // entity_id shown in detail view
+    this._detail = null; // key of the tracker shown in detail view
     this._heatEntity = null;
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("pointerover", (e) => this._showTip(e));
@@ -257,12 +273,13 @@ class RecapPanel extends HTMLElement {
   _trackers() {
     const today = new Date();
     return this._data.tracked.map((t, i) => {
-      const points = series(this._data.days[t.entity_id], t.mode);
+      t = { ...t, key: t.key || t.entity_id };
+      const points = series(this._data.days[t.key], t.mode);
       return {
         ...t,
         unit: t.mode === "sessions" ? "sessions" : t.unit,
         hasBands: t.band_low != null || t.band_high != null,
-        rawDays: this._data.days[t.entity_id] || {},
+        rawDays: this._data.days[t.key] || {},
         accent: ACCENTS[i % ACCENTS.length],
         points,
         first: points.length ? points[0].date : null,
@@ -289,7 +306,7 @@ class RecapPanel extends HTMLElement {
       body = `<div class="empty">NO TRACKERS ONLINE.<br>Settings → Devices &amp; services → Recap → Configure → Track a sensor.</div>`;
     } else {
       const trackers = this._trackers();
-      const detail = this._detail && trackers.find((t) => t.entity_id === this._detail);
+      const detail = this._detail && trackers.find((t) => t.key === this._detail);
       body = detail ? this._renderDetail(detail) : this._renderOverview(trackers);
     }
     root.innerHTML = `<style>${STYLE}</style>
@@ -347,7 +364,7 @@ class RecapPanel extends HTMLElement {
         : `<b class="mono" style="color:${Math.abs(change) < 0.5 ? "#e8f9ff" : change >= 0 ? "#7dff6a" : "#ff2a3a"}">${signedPct(change)}</b>`;
     return `
       <article class="tile card" style="--accent:${t.accent}">
-        <button class="tile-hit" data-act="open" data-val="${esc(t.entity_id)}" aria-label="Open ${esc(t.name)} details"></button>
+        <button class="tile-hit" data-act="open" data-val="${esc(t.key)}" aria-label="Open ${esc(t.name)} details"></button>
         <div class="tile-top">
           <span class="kicker" style="color:${t.accent}">${esc(t.name).toUpperCase()}</span>
           <span class="mono muted small">${range.label} ▸</span>
@@ -401,11 +418,11 @@ class RecapPanel extends HTMLElement {
         return `<div class="${cls}" data-tip="${esc(i.tip)}" style="height:${h}%;background:${rec === "rec" ? "" : colorOf(t, i.cv)}"></div>`;
       })
       .join("");
-    return `<div class="spark" data-act="open" data-val="${esc(t.entity_id)}">${bars}</div>`;
+    return `<div class="spark" data-act="open" data-val="${esc(t.key)}">${bars}</div>`;
   }
 
   _heatmapCard(trackers, today) {
-    const sel = trackers.find((t) => t.entity_id === this._heatEntity) || trackers[0];
+    const sel = trackers.find((t) => t.key === this._heatEntity) || trackers[0];
     const month = new Date(today.getFullYear(), today.getMonth(), 1);
     const daysIn = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
     const byKey = new Map(sel.points.map((p) => [p.key, p.v]));
@@ -431,7 +448,7 @@ class RecapPanel extends HTMLElement {
       cells += `<div class="hcell mono" style="${style}" data-tip="${shortDate(keyOf(date))} · ${v === undefined ? "no data" : fmt(v) + " " + esc(sel.unit)}">${d}</div>`;
     }
     const options = trackers
-      .map((t) => `<option value="${esc(t.entity_id)}" ${t === sel ? "selected" : ""}>${esc(t.name)} · ${esc(t.entity_id)}</option>`)
+      .map((t) => `<option value="${esc(t.key)}" ${t === sel ? "selected" : ""}>${esc(t.name)}</option>`)
       .join("");
     return `
       <section class="card">
@@ -526,7 +543,7 @@ class RecapPanel extends HTMLElement {
         <div class="titles">
           <span class="kicker" style="color:${t.accent}">TRACKER // DAY = ${t.mode.toUpperCase()} · MONTH = ${t.month_agg === "avg" ? "AVERAGE" : "SUM"}</span>
           <h1>${esc(t.name).toUpperCase()}</h1>
-          <span class="mono muted small">${esc(t.entity_id)}</span>
+          <span class="mono muted small">${esc(t.entity_id)}${t.attribute ? " · " + esc(t.attribute) : ""}</span>
         </div>
         <nav class="tabs" aria-label="Chart type">${chartTabs}</nav>
       </header>

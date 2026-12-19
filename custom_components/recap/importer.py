@@ -58,13 +58,19 @@ def days_from_statistics(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]
     return days
 
 
-def days_from_states(states: list[Any], mode: str) -> dict[str, dict[str, Any]]:
-    """Build day aggregates from raw state changes."""
+def days_from_states(
+    states: list[Any], mode: str, attribute: str | None = None
+) -> dict[str, dict[str, Any]]:
+    """Build day aggregates from raw state changes (or one attribute of them)."""
     days: dict[str, dict[str, Any]] = {}
+
+    def val(state: Any) -> Any:
+        return state.attributes.get(attribute) if attribute else state.state
+
     if mode == MODE_SESSIONS:
         start = None
         for state in states:
-            if state.state == "on":
+            if val(state) == "on":
                 if start is None:
                     start = state.last_changed
             elif start is not None:
@@ -73,17 +79,18 @@ def days_from_states(states: list[Any], mode: str) -> dict[str, dict[str, Any]]:
                 days[key] = update_day(days.get(key), round(minutes, 1))
                 start = None
         return days
-    previous = None
+    previous = object()
     for state in states:
-        if state.state == previous:
+        current = val(state)
+        if current == previous:
             continue
-        previous = state.state
+        previous = current
         if mode == MODE_COUNT:
-            if state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            if current in (None, STATE_UNAVAILABLE, STATE_UNKNOWN):
                 continue
             value = 1.0
         else:
-            value = _to_float(state.state)
+            value = _to_float(current)
             if value is None:
                 continue
         key = dt_util.as_local(state.last_changed).date().isoformat()
@@ -92,7 +99,7 @@ def days_from_states(states: list[Any], mode: str) -> dict[str, dict[str, Any]]:
 
 
 async def async_import_history(
-    hass: HomeAssistant, entity_id: str, mode: str
+    hass: HomeAssistant, entity_id: str, mode: str, attribute: str | None = None
 ) -> dict[str, dict[str, Any]]:
     """Return day aggregates for everything the recorder still knows.
 
@@ -106,7 +113,8 @@ async def async_import_history(
     now = dt_util.utcnow()
     days: dict[str, dict[str, Any]] = {}
 
-    if mode not in RAW_ONLY_MODES:
+    # Statistics only cover the state itself, not attributes.
+    if mode not in RAW_ONLY_MODES and not attribute:
         stats = await instance.async_add_executor_job(
             statistics.statistics_during_period,
             hass,
@@ -119,18 +127,34 @@ async def async_import_history(
         )
         days.update(days_from_statistics(stats.get(entity_id, [])))
 
-    states = await instance.async_add_executor_job(
-        partial(
-            history.state_changes_during_period,
-            hass,
-            now - HISTORY_LOOKBACK,
-            now,
-            entity_id,
-            no_attributes=True,
-            include_start_time_state=False,
+    if attribute:
+        # Attribute-only updates are not state changes, so read every recorded row.
+        states = await instance.async_add_executor_job(
+            partial(
+                history.get_significant_states,
+                hass,
+                now - HISTORY_LOOKBACK,
+                now,
+                [entity_id],
+                significant_changes_only=False,
+                minimal_response=False,
+                no_attributes=False,
+                include_start_time_state=False,
+            )
         )
-    )
-    days.update(days_from_states(states.get(entity_id, []), mode))
+    else:
+        states = await instance.async_add_executor_job(
+            partial(
+                history.state_changes_during_period,
+                hass,
+                now - HISTORY_LOOKBACK,
+                now,
+                entity_id,
+                no_attributes=True,
+                include_start_time_state=False,
+            )
+        )
+    days.update(days_from_states(states.get(entity_id, []), mode, attribute))
 
     _LOGGER.debug("Imported %s days for %s", len(days), entity_id)
     return days

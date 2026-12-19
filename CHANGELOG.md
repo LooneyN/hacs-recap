@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.5.0 – 2026-12-19
+
+### Added
+- New daily mode "Growth during the day" for counters that only go up (odometer, play count, energy meters): the day's value is how much the counter rose that day. A drop (reset, new device) counts from zero.
+- A tracker can read an attribute instead of the state (e.g. Last.fm `play_count`); attribute-only updates are recorded live, and the import reads every recorded row for it. The same entity can be tracked several times with different attributes.
+- Optional unit per tracker, shown instead of the entity's unit.
+
+### Changed
+- Trackers are identified by entity plus attribute (`sensor.x|attr`) in the options menus and in storage; trackers without an attribute keep their old key, so stored data stays.
+
 ## v0.4.0 – 2026-12-19
 
 Same red / yellow / green logic as the Night City dashboard.

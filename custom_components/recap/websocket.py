@@ -10,6 +10,8 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
 from .const import (
+    CONF_ATTRIBUTE,
+    CONF_UNIT,
     CONF_BAND_HIGH,
     CONF_BAND_LOW,
     CONF_LOWER_BETTER,
@@ -21,6 +23,7 @@ from .const import (
     DEFAULT_MODE,
     DEFAULT_MONTH_AGG,
     DOMAIN,
+    tracker_key,
 )
 
 
@@ -43,13 +46,16 @@ def ws_get_data(
     tracked = []
     for item in runtime["entry"].options.get(CONF_TRACKED, []):
         entity_id = item[CONF_ENTITY_ID]
+        attribute = item.get(CONF_ATTRIBUTE)
         state = hass.states.get(entity_id)
         attrs = state.attributes if state else {}
         tracked.append(
             {
+                "key": tracker_key(item),
                 "entity_id": entity_id,
+                "attribute": attribute,
                 "name": item.get(CONF_NAME) or attrs.get("friendly_name") or entity_id,
-                "unit": attrs.get("unit_of_measurement", ""),
+                "unit": item.get(CONF_UNIT) or ("" if attribute else attrs.get("unit_of_measurement", "")),
                 "mode": item.get(CONF_MODE, DEFAULT_MODE),
                 "month_agg": item.get(CONF_MONTH_AGG, DEFAULT_MONTH_AGG),
                 "band_low": item.get(CONF_BAND_LOW),

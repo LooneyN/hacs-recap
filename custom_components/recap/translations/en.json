@@ -30,14 +30,18 @@
           "month_agg": "Monthly value",
           "band_low": "Colour band: first limit (optional)",
           "band_high": "Colour band: second limit (optional)",
-          "lower_is_better": "Lower values are better"
+          "lower_is_better": "Lower values are better",
+          "attribute": "Attribute (optional)",
+          "unit": "Unit (optional)"
         },
         "data_description": {
           "mode": "How one day is derived from the samples of that day.",
           "month_agg": "Whether the days of a month are added up or averaged.",
           "band_low": "Higher is better: below this is red. Lower is better: below this is green.",
           "band_high": "Higher is better: from here on green, between the limits yellow. Lower is better: from here on red.",
-          "lower_is_better": "Turn on for things you want less of, e.g. screen time."
+          "lower_is_better": "Turn on for things you want less of, e.g. screen time.",
+          "attribute": "Read this attribute instead of the state, e.g. play_count.",
+          "unit": "Shown instead of the entity's unit."
         },
         "description": "Past values are imported once from the recorder: long-term statistics where the sensor has them, otherwise the last days of raw history."
       },
@@ -70,14 +74,18 @@
           "month_agg": "Monthly value",
           "band_low": "Colour band: first limit (optional)",
           "band_high": "Colour band: second limit (optional)",
-          "lower_is_better": "Lower values are better"
+          "lower_is_better": "Lower values are better",
+          "attribute": "Attribute (optional)",
+          "unit": "Unit (optional)"
         },
         "data_description": {
           "mode": "How one day is derived from the samples of that day.",
           "month_agg": "Whether the days of a month are added up or averaged.",
           "band_low": "Higher is better: below this is red. Lower is better: below this is green.",
           "band_high": "Higher is better: from here on green, between the limits yellow. Lower is better: from here on red.",
-          "lower_is_better": "Turn on for things you want less of, e.g. screen time."
+          "lower_is_better": "Turn on for things you want less of, e.g. screen time.",
+          "attribute": "Read this attribute instead of the state, e.g. play_count.",
+          "unit": "Shown instead of the entity's unit."
         }
       }
     },
@@ -92,7 +100,8 @@
         "last": "Last value of the day (e.g. hours slept)",
         "mean": "Mean of the day",
         "count": "Number of state changes",
-        "sessions": "Sessions of an on/off entity, with duration (e.g. input_boolean)"
+        "sessions": "Sessions of an on/off entity, with duration (e.g. input_boolean)",
+        "increase": "Growth during the day (for counters that only go up, e.g. odometer, play count)"
       }
     },
     "month_agg": {

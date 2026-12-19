@@ -11,7 +11,7 @@ from homeassistant.components.frontend import async_remove_panel
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.start import async_at_started
@@ -20,6 +20,7 @@ from homeassistant.util import dt as dt_util
 
 from . import websocket
 from .const import (
+    CONF_ATTRIBUTE,
     CONF_ENTITY_ID,
     CONF_MODE,
     CONF_TRACKED,
@@ -33,6 +34,7 @@ from .const import (
     PANEL_TITLE,
     PANEL_URL,
     STATIC_URL,
+    tracker_key,
 )
 from .importer import async_import_history
 from .store import RecapStore
@@ -64,20 +66,36 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN] = {"entry": entry, "store": store}
 
     tracked: list[dict[str, Any]] = entry.options.get(CONF_TRACKED, [])
-    modes = {t[CONF_ENTITY_ID]: t.get(CONF_MODE, DEFAULT_MODE) for t in tracked}
+    trackers = [
+        {
+            "key": tracker_key(t),
+            "entity_id": t[CONF_ENTITY_ID],
+            "attribute": (t.get(CONF_ATTRIBUTE) or "").strip() or None,
+            "mode": t.get(CONF_MODE, DEFAULT_MODE),
+        }
+        for t in tracked
+    ]
+    by_entity: dict[str, list[dict[str, Any]]] = {}
+    for t in trackers:
+        by_entity.setdefault(t["entity_id"], []).append(t)
+
+    def _source(t: dict[str, Any], state: State | None) -> Any:
+        if state is None:
+            return None
+        return state.attributes.get(t["attribute"]) if t["attribute"] else state.state
 
     @callback
-    def _record(entity_id: str, raw: str | None) -> None:
+    def _record(t: dict[str, Any], raw: Any) -> None:
         day_key = dt_util.now().date().isoformat()
-        if modes[entity_id] == MODE_SESSIONS:
+        if t["mode"] == MODE_SESSIONS:
             return  # sessions are recorded when they end, see _state_changed
-        if modes[entity_id] == MODE_COUNT:
-            # Count every state change; the actual value does not matter.
-            store.record(entity_id, day_key, 1.0)
+        if t["mode"] == MODE_COUNT:
+            # Count every change; the actual value does not matter.
+            store.record(t["key"], day_key, 1.0)
             return
         value = _to_float(raw)
         if value is not None:
-            store.record(entity_id, day_key, value)
+            store.record(t["key"], day_key, value)
 
     @callback
     def _state_changed(event: Event[EventStateChangedData]) -> None:
@@ -85,39 +103,40 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         old_state = event.data["old_state"]
         if new_state is None:
             return
-        if old_state is not None and old_state.state == new_state.state:
-            return  # attribute-only change
-        entity_id = event.data["entity_id"]
-        if modes[entity_id] == MODE_SESSIONS:
-            # A session ends when the entity leaves "on"; it started when it got there.
-            if old_state is not None and old_state.state == "on":
-                minutes = (new_state.last_changed - old_state.last_changed).total_seconds() / 60
-                day_key = dt_util.as_local(old_state.last_changed).date().isoformat()
-                store.record(entity_id, day_key, round(minutes, 1))
-            return
-        _record(entity_id, new_state.state)
+        for t in by_entity.get(event.data["entity_id"], []):
+            new_val, old_val = _source(t, new_state), _source(t, old_state)
+            if old_state is not None and new_val == old_val:
+                continue  # nothing this tracker reads has changed
+            if t["mode"] == MODE_SESSIONS:
+                # A session ends when the value leaves "on"; it started when it got there.
+                if old_state is not None and old_val == "on":
+                    minutes = (new_state.last_changed - old_state.last_changed).total_seconds() / 60
+                    day_key = dt_util.as_local(old_state.last_changed).date().isoformat()
+                    store.record(t["key"], day_key, round(minutes, 1))
+                continue
+            _record(t, new_val)
 
-    if modes:
+    if trackers:
         # Take the current value once so a day is never empty after a restart.
-        for entity_id, mode in modes.items():
-            state = hass.states.get(entity_id)
-            if state is not None and mode not in RAW_ONLY_MODES:
-                _record(entity_id, state.state)
+        for t in trackers:
+            state = hass.states.get(t["entity_id"])
+            if state is not None and t["mode"] not in RAW_ONLY_MODES:
+                _record(t, _source(t, state))
         entry.async_on_unload(
-            async_track_state_change_event(hass, list(modes), _state_changed)
+            async_track_state_change_event(hass, list(by_entity), _state_changed)
         )
 
     async def _import_missing() -> None:
-        for entity_id, mode in modes.items():
-            if entity_id in store.imported:
+        for t in trackers:
+            if t["key"] in store.imported:
                 continue
             try:
-                days = await async_import_history(hass, entity_id, mode)
+                days = await async_import_history(hass, t["entity_id"], t["mode"], t["attribute"])
             except Exception:  # noqa: BLE001 - never break setup over an import
-                _LOGGER.exception("History import failed for %s", entity_id)
+                _LOGGER.exception("History import failed for %s", t["key"])
                 continue
-            added = store.merge_import(entity_id, days)
-            _LOGGER.info("Recap imported %s past days for %s", added, entity_id)
+            added = store.merge_import(t["key"], days)
+            _LOGGER.info("Recap imported %s past days for %s", added, t["key"])
 
     @callback
     def _start_import(_: HomeAssistant) -> None:

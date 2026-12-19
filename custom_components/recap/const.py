@@ -25,6 +25,8 @@ CONF_EDIT = "edit"
 CONF_BAND_LOW = "band_low"
 CONF_BAND_HIGH = "band_high"
 CONF_LOWER_BETTER = "lower_is_better"
+CONF_ATTRIBUTE = "attribute"
+CONF_UNIT = "unit"
 
 # How the value of one day is derived from the samples of that day.
 MODE_MAX = "max"  # highest value of the day (daily counters, e.g. steps)
@@ -32,7 +34,8 @@ MODE_LAST = "last"  # last value of the day (e.g. hours slept)
 MODE_MEAN = "mean"  # mean of all samples of the day
 MODE_COUNT = "count"  # number of state changes on that day
 MODE_SESSIONS = "sessions"  # on -> off periods of an on/off entity, with their minutes
-MODES = [MODE_MAX, MODE_LAST, MODE_MEAN, MODE_COUNT, MODE_SESSIONS]
+MODE_INCREASE = "increase"  # growth of an ever-rising counter (odometer, play count)
+MODES = [MODE_MAX, MODE_LAST, MODE_MEAN, MODE_INCREASE, MODE_COUNT, MODE_SESSIONS]
 RAW_ONLY_MODES = (MODE_COUNT, MODE_SESSIONS)  # cannot come from long-term statistics
 
 # How the days of a month are combined.
@@ -42,3 +45,9 @@ MONTH_AGGS = [AGG_SUM, AGG_AVG]
 
 DEFAULT_MODE = MODE_MAX
 DEFAULT_MONTH_AGG = AGG_SUM
+
+
+def tracker_key(item: dict) -> str:
+    """Storage key of a tracker: the entity, plus the attribute when one is read."""
+    attr = (item.get(CONF_ATTRIBUTE) or "").strip()
+    return f"{item[CONF_ENTITY_ID]}|{attr}" if attr else item[CONF_ENTITY_ID]
