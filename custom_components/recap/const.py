@@ -21,6 +21,10 @@ CONF_MODE = "mode"
 CONF_MONTH_AGG = "month_agg"
 CONF_REMOVE = "remove"
 CONF_REIMPORT = "reimport"
+CONF_EDIT = "edit"
+CONF_BAND_LOW = "band_low"
+CONF_BAND_HIGH = "band_high"
+CONF_LOWER_BETTER = "lower_is_better"
 
 # How the value of one day is derived from the samples of that day.
 MODE_MAX = "max"  # highest value of the day (daily counters, e.g. steps)

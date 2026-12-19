@@ -10,6 +10,9 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
 from .const import (
+    CONF_BAND_HIGH,
+    CONF_BAND_LOW,
+    CONF_LOWER_BETTER,
     CONF_ENTITY_ID,
     CONF_MODE,
     CONF_MONTH_AGG,
@@ -49,6 +52,9 @@ def ws_get_data(
                 "unit": attrs.get("unit_of_measurement", ""),
                 "mode": item.get(CONF_MODE, DEFAULT_MODE),
                 "month_agg": item.get(CONF_MONTH_AGG, DEFAULT_MONTH_AGG),
+                "band_low": item.get(CONF_BAND_LOW),
+                "band_high": item.get(CONF_BAND_HIGH),
+                "lower_is_better": item.get(CONF_LOWER_BETTER, False),
             }
         )
 

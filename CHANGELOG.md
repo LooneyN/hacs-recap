@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.4.0 – 2026-12-19
+
+Same red / yellow / green logic as the Night City dashboard.
+
+### Added
+- Colour bands per tracker: two optional limits and a "lower values are better" switch. Values are red, yellow or green by those limits, in the dashboard's colours (#ff6159, #ffd741, #1ded83).
+- The bands colour today's value, best days, averages, every bar (tiles and detail), the heatmaps, the weekday chart and the month list (months by their per-day average). Detail charts draw the limits as dashed lines.
+- Milestones, computed from the stored days (so imported history counts too):
+  - totals at round steps (1, 2, 5 × 10ⁿ, starting at about ten typical days), all time and — once there is history from earlier years — per year;
+  - records: a new best day (after the first 7 days) and a new best finished month;
+  - streaks of green days in a row (3, 7, 14, 30, 60, 100, 200, 365) for trackers with colour limits; today does not break a streak while it is still running.
+- Overview section "Milestones": latest unlocks across all trackers and the closest next targets with progress bars. Detail view: the tracker's unlocks, current and best green streak, and its next targets.
+- Options menu entry "Edit a tracker" to change name, modes and colour bands of a tracker that is already tracked; the form is prefilled.
+
+### Changed
+- Fixed: the tracker dropdown of the archive heatmap closed right after opening.
+- With colour bands the record bar is marked with a white outline instead of yellow; the average line is white so it does not read as a limit.
+
 ## v0.3.0 – 2026-12-19
 
 ### Added

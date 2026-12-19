@@ -16,6 +16,7 @@
         "title": "Recap",
         "menu_options": {
           "add": "Track a sensor",
+          "edit": "Edit a tracker",
           "remove": "Stop tracking sensors",
           "reimport": "Re-import history"
         }
@@ -26,11 +27,17 @@
           "entity_id": "Sensor",
           "name": "Display name (optional)",
           "mode": "Daily value",
-          "month_agg": "Monthly value"
+          "month_agg": "Monthly value",
+          "band_low": "Colour band: first limit (optional)",
+          "band_high": "Colour band: second limit (optional)",
+          "lower_is_better": "Lower values are better"
         },
         "data_description": {
           "mode": "How one day is derived from the samples of that day.",
-          "month_agg": "Whether the days of a month are added up or averaged."
+          "month_agg": "Whether the days of a month are added up or averaged.",
+          "band_low": "Higher is better: below this is red. Lower is better: below this is green.",
+          "band_high": "Higher is better: from here on green, between the limits yellow. Lower is better: from here on red.",
+          "lower_is_better": "Turn on for things you want less of, e.g. screen time."
         },
         "description": "Past values are imported once from the recorder: long-term statistics where the sensor has them, otherwise the last days of raw history."
       },
@@ -46,6 +53,31 @@
         "description": "Deletes the stored past days of the selected sensors (today is kept) and imports them again from the recorder.",
         "data": {
           "reimport": "Sensors"
+        }
+      },
+      "edit": {
+        "title": "Edit a tracker",
+        "data": {
+          "edit": "Tracker"
+        }
+      },
+      "edit_tracker": {
+        "title": "Edit {entity_id}",
+        "description": "Stored data stays as it is; colours and modes apply to all days.",
+        "data": {
+          "name": "Display name (optional)",
+          "mode": "Daily value",
+          "month_agg": "Monthly value",
+          "band_low": "Colour band: first limit (optional)",
+          "band_high": "Colour band: second limit (optional)",
+          "lower_is_better": "Lower values are better"
+        },
+        "data_description": {
+          "mode": "How one day is derived from the samples of that day.",
+          "month_agg": "Whether the days of a month are added up or averaged.",
+          "band_low": "Higher is better: below this is red. Lower is better: below this is green.",
+          "band_high": "Higher is better: from here on green, between the limits yellow. Lower is better: from here on red.",
+          "lower_is_better": "Turn on for things you want less of, e.g. screen time."
         }
       }
     },

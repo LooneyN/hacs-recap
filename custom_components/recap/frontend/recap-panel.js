@@ -6,6 +6,8 @@ const FONT_URL =
   "https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap";
 
 const ACCENTS = ["#00f0ff", "#b266ff", "#7dff6a", "#ff2a6d", "#fcee0a", "#ff2a3a"];
+// Same traffic-light colours as the Night City dashboard.
+const BAND = { red: "#ff6159", yellow: "#ffd741", green: "#1ded83" };
 const WEEKDAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 const WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
@@ -199,6 +201,7 @@ class RecapPanel extends HTMLElement {
     const el = e.target.closest("[data-act]");
     if (!el) return;
     const { act, val } = el.dataset;
+    if (act === "heat") return; // the select is handled on change; re-rendering here would close it
     if (act === "period") this._period = val;
     else if (act === "chart") this._chart = val;
     else if (act === "open") {
@@ -258,6 +261,7 @@ class RecapPanel extends HTMLElement {
       return {
         ...t,
         unit: t.mode === "sessions" ? "sessions" : t.unit,
+        hasBands: t.band_low != null || t.band_high != null,
         rawDays: this._data.days[t.entity_id] || {},
         accent: ACCENTS[i % ACCENTS.length],
         points,
@@ -265,7 +269,7 @@ class RecapPanel extends HTMLElement {
         todayPoint: points.find((p) => p.key === keyOf(today)) || null,
         last: points.length ? points[points.length - 1] : null,
       };
-    });
+    }).map((t) => ({ ...t, ms: milestones(t, today) }));
   }
 
   _aggLabel(t) {
@@ -314,6 +318,11 @@ class RecapPanel extends HTMLElement {
       </header>
       <h2 class="sec">// TRACKERS</h2>
       <div class="grid">${tiles}</div>
+      <h2 class="sec">// MILESTONES</h2>
+      <div class="grid2">
+        ${this._feedCard(trackers)}
+        ${this._nextCard(trackers)}
+      </div>
       <h2 class="sec">// ARCHIVE</h2>
       <div class="grid2">
         ${this._heatmapCard(trackers, today)}
@@ -344,12 +353,12 @@ class RecapPanel extends HTMLElement {
           <span class="mono muted small">${range.label} ▸</span>
         </div>
         <div class="big-row">
-          <span class="big mono">${fmt(latest ? latest.v : null)}</span>
+          <span class="big mono" style="color:${(latest && band(t, latest.v)) || "inherit"}">${fmt(latest ? latest.v : null)}</span>
           <span class="muted small">${esc(t.unit)}${latestLabel ? " · " + latestLabel : ""}</span>
         </div>
         <div class="kpis">
-          <div><b class="mono">${fmt(value)}</b><small>${this._aggLabel(t)}</small></div>
-          <div><b class="mono" style="color:#fcee0a">${fmt(top ? top.v : null)}</b><small>BEST${top ? " · " + shortDate(top.key) : ""}</small></div>
+          <div><b class="mono" style="color:${(t.month_agg === "avg" && band(t, value)) || "inherit"}">${fmt(value)}</b><small>${this._aggLabel(t)}</small></div>
+          <div><b class="mono" style="color:${(top && band(t, top.v)) || "#fcee0a"}">${fmt(top ? top.v : null)}</b><small>BEST${top ? " · " + shortDate(top.key) : ""}</small></div>
           <div>${changeHtml}<small>${range.prevLabel ? "VS " + range.prevLabel : "DAYS " + cur.length}</small></div>
         </div>
         ${bars}
@@ -364,7 +373,7 @@ class RecapPanel extends HTMLElement {
       items = [];
       for (let d = new Date(range.start); d < range.end; d = addDays(d, 1)) {
         const p = byKey.get(keyOf(d));
-        items.push({ v: p ? p.v : null, tip: p ? this._tip(p, t) : `${longDate(keyOf(d))} · no data`, future: d > today });
+        items.push({ v: p ? p.v : null, cv: p ? p.v : null, tip: p ? this._tip(p, t) : `${longDate(keyOf(d))} · no data`, future: d > today });
       }
     } else {
       const months = new Map();
@@ -378,7 +387,8 @@ class RecapPanel extends HTMLElement {
         : [...months.keys()].sort().slice(-24);
       items = keys.map((k) => {
         const v = months.has(k) ? aggregate(months.get(k), t.month_agg) : null;
-        return { v, tip: `${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)} · ${fmt(v)} ${t.unit} (${this._aggLabel(t).toLowerCase()})`, future: false };
+        const perDay = months.has(k) ? aggregate(months.get(k), "avg") : null;
+        return { cv: perDay, v, tip: `${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)} · ${fmt(v)} ${t.unit} (${this._aggLabel(t).toLowerCase()})`, future: false };
       });
     }
     const max = Math.max(0, ...items.map((i) => i.v ?? 0));
@@ -386,8 +396,9 @@ class RecapPanel extends HTMLElement {
     const bars = items
       .map((i, idx) => {
         const h = i.v === null || !max ? 0 : Math.max(2, (i.v / max) * 100);
-        const cls = idx === top ? "bar rec" : i.future ? "bar future" : "bar";
-        return `<div class="${cls}" data-tip="${esc(i.tip)}" style="height:${h}%"></div>`;
+        const rec = idx === top ? (t.hasBands ? "recb" : "rec") : "";
+        const cls = `bar ${rec} ${i.future ? "future" : ""}`;
+        return `<div class="${cls}" data-tip="${esc(i.tip)}" style="height:${h}%;background:${rec === "rec" ? "" : colorOf(t, i.cv)}"></div>`;
       })
       .join("");
     return `<div class="spark" data-act="open" data-val="${esc(t.entity_id)}">${bars}</div>`;
@@ -411,7 +422,10 @@ class RecapPanel extends HTMLElement {
         style = `background:rgba(255,255,255,.02);border-color:rgba(122,138,160,.2);color:#7a8aa0`;
       } else {
         const a = max ? Math.min(1, v / max) : 0;
-        style = `background:${hexA(sel.accent, 0.08 + a * 0.82)};border-color:${hexA(sel.accent, 0.3)};color:${a > 0.55 ? "#07070d" : "#e8f9ff"}`;
+        const b = band(sel, v);
+        style = b
+          ? `background:${hexA(b, 0.8)};border-color:${hexA(b, 0.9)};color:#07070d`
+          : `background:${hexA(sel.accent, 0.08 + a * 0.82)};border-color:${hexA(sel.accent, 0.3)};color:${a > 0.55 ? "#07070d" : "#e8f9ff"}`;
       }
       if (isToday) style += ";border-color:#fcee0a";
       cells += `<div class="hcell mono" style="${style}" data-tip="${shortDate(keyOf(date))} · ${v === undefined ? "no data" : fmt(v) + " " + esc(sel.unit)}">${d}</div>`;
@@ -429,6 +443,39 @@ class RecapPanel extends HTMLElement {
       </section>`;
   }
 
+  _msRow(e, t) {
+    return `
+      <div class="ms-row">
+        <span class="ms-ico mono" style="color:${MS_COLOR[e.kind]};border-color:${hexA(MS_COLOR[e.kind], 0.5)}">${MS_ICON[e.kind]}</span>
+        <div class="titles"><span class="ms-t">${esc(e.title)}</span><span class="mono muted small">${t ? esc(t.name).toUpperCase() + " · " : ""}${longDate(e.key)}</span></div>
+      </div>`;
+  }
+
+  _feedCard(trackers) {
+    const all = trackers.flatMap((t) => t.ms.events.map((e) => ({ e, t })));
+    all.sort((a, b) => (a.e.key < b.e.key ? 1 : a.e.key > b.e.key ? -1 : 0));
+    const rows = all.slice(0, 8).map(({ e, t }) => this._msRow(e, t)).join("");
+    return `<section class="card"><span class="kicker yellow">LATEST UNLOCKS</span>${rows || '<span class="muted">Nothing unlocked yet.</span>'}</section>`;
+  }
+
+  _progressRow(n, t) {
+    const p = Math.min(100, (n.current / n.target) * 100);
+    const left = n.kind === "streak" ? `${n.current} / ${n.target} days` : `${fmt(n.current)} / ${fmtBig(n.target)}`;
+    return `
+      <div class="nx-row">
+        <div class="nx-top"><span class="ms-t">${t ? `<span style="color:${t.accent}">${esc(t.name)}</span> · ` : ""}${esc(n.title)}</span><span class="mono small muted">${fmt(p, 0)}%</span></div>
+        <div class="nx-track"><div style="width:${p}%;background:${MS_COLOR[n.kind]}"></div></div>
+        <span class="mono small muted">${left}</span>
+      </div>`;
+  }
+
+  _nextCard(trackers) {
+    const all = trackers.flatMap((t) => t.ms.next.map((n) => ({ n, t })));
+    all.sort((a, b) => b.n.current / b.n.target - a.n.current / a.n.target);
+    const rows = all.slice(0, 6).map(({ n, t }) => this._progressRow(n, t)).join("");
+    return `<section class="card"><span class="kicker" style="color:#00f0ff">NEXT UP</span>${rows || '<span class="muted">No targets yet.</span>'}</section>`;
+  }
+
   _recordsCard(trackers) {
     const rows = trackers
       .map((t) => {
@@ -436,7 +483,7 @@ class RecapPanel extends HTMLElement {
         return `
         <div class="rec-row">
           <div class="titles"><span class="rec-t">${esc(t.name)} · best day</span><span class="mono muted small">${top ? longDate(top.key) : "NO DATA YET"}</span></div>
-          <span class="mono rec-v" style="color:${t.accent}">${fmt(top ? top.v : null)} <small class="muted">${esc(t.unit)}</small></span>
+          <span class="mono rec-v" style="color:${top ? colorOf(t, top.v) : t.accent}">${fmt(top ? top.v : null)} <small class="muted">${esc(t.unit)}</small></span>
         </div>`;
       })
       .join("");
@@ -459,9 +506,9 @@ class RecapPanel extends HTMLElement {
     const change = pct(avg(thisMonth), avg(lastMonth));
     const top = best(pts);
     const kpis = [
-      [`${mRange.label} SO FAR`, fmt(aggregate(thisMonth, t.month_agg)), `${thisMonth.length} days · Ø ${fmt(avg(thisMonth))}`, "#e8f9ff"],
-      [mRange.prevLabel, fmt(aggregate(lastMonth, t.month_agg)), `Ø ${fmt(avg(lastMonth))} / day`, "#e8f9ff"],
-      ["RECORD DAY", fmt(top ? top.v : null), top ? longDate(top.key) : "–", "#fcee0a"],
+      [`${mRange.label} SO FAR`, fmt(aggregate(thisMonth, t.month_agg)), `${thisMonth.length} days · Ø ${fmt(avg(thisMonth))}`, (t.month_agg === "avg" && band(t, avg(thisMonth))) || "#e8f9ff"],
+      [mRange.prevLabel, fmt(aggregate(lastMonth, t.month_agg)), `Ø ${fmt(avg(lastMonth))} / day`, (t.month_agg === "avg" && band(t, avg(lastMonth))) || "#e8f9ff"],
+      ["RECORD DAY", fmt(top ? top.v : null), top ? longDate(top.key) : "–", (top && band(t, top.v)) || "#fcee0a"],
       [`${mRange.label} VS ${mRange.prevLabel}`, signedPct(change), "Ø per day", change === null ? "#e8f9ff" : change >= 0 ? "#7dff6a" : "#ff2a3a"],
       [t.first ? `SINCE ${shortDate(keyOf(t.first))}` : "SINCE", fmt(aggregate(pts, t.month_agg)), `${pts.length} days tracked`, t.accent],
       ...this._sessionKpis(t, thisMonth, mRange),
@@ -488,6 +535,19 @@ class RecapPanel extends HTMLElement {
         <span class="kicker" style="color:${t.accent}">${span}</span>
         ${chart}
       </section>
+      <h2 class="sec">// MILESTONES</h2>
+      <div class="grid2">
+        <section class="card"><span class="kicker yellow">UNLOCKED · ${t.ms.events.length}</span>${
+          t.ms.events.slice(0, 10).map((e) => this._msRow(e, null)).join("") || '<span class="muted">Nothing unlocked yet.</span>'
+        }</section>
+        <section class="card"><span class="kicker" style="color:#00f0ff">NEXT UP</span>${
+          t.ms.streak
+            ? `<div class="streak"><div><b class="mono" style="color:#1ded83">${t.ms.streak.current}</b><small class="muted">CURRENT GREEN STREAK</small></div><div><b class="mono">${t.ms.streak.best}</b><small class="muted">BEST${t.ms.streak.bestEnd ? " · UNTIL " + shortDate(t.ms.streak.bestEnd) : ""}</small></div></div>`
+            : ""
+        }${t.ms.next.map((n) => this._progressRow(n, null)).join("") || '<span class="muted">No targets yet.</span>'}${
+          t.hasBands ? "" : '<span class="muted small">Set colour limits under Configure → Edit a tracker to get green-day streaks.</span>'
+        }</section>
+      </div>
       <h2 class="sec">// PATTERNS</h2>
       <div class="grid2">
         ${this._weekdayCard(pts, t)}
@@ -515,7 +575,8 @@ class RecapPanel extends HTMLElement {
   _plot(points, t, kind) {
     if (!points.length) return `<div class="empty">NO DATA YET</div>`;
     const max = Math.max(...points.map((p) => p.v));
-    const scale = niceScale(max);
+    const lines = bandLines(t);
+    const scale = niceScale(Math.max(max, ...lines.map((l) => l.v)));
     const avg = points.reduce((a, p) => a + p.v, 0) / points.length;
     const y = (v) => (scale.top ? (v / scale.top) * 100 : 0);
     const grid = scale.ticks
@@ -524,7 +585,9 @@ class RecapPanel extends HTMLElement {
     const labels = scale.ticks
       .map((v) => `<span class="ylab" style="bottom:${y(v)}%">${fmtAxis(v)}</span>`)
       .join("");
-    const avgLine = `<div class="avgline" style="bottom:${y(avg)}%"></div>`;
+    const avgLine =
+      `<div class="avgline" style="bottom:${y(avg)}%"></div>` +
+      lines.map((l) => `<div class="bandline" style="bottom:${y(l.v)}%;border-color:${l.c}"></div>`).join("");
     let marks = "";
     if (kind === "line" && points.length > 1) {
       const X = (i) => ((i / (points.length - 1)) * 1000).toFixed(1);
@@ -549,15 +612,17 @@ class RecapPanel extends HTMLElement {
     } else {
       const bars = points
         .map((p) => {
-          const rec = p.v === max;
-          return `<div class="bar ${rec ? "rec" : ""}" data-tip="${esc(this._tip(p, t))}" style="height:${Math.max(0.5, y(p.v))}%"></div>`;
+          const rec = p.v === max ? (t.hasBands ? "recb" : "rec") : "";
+          return `<div class="bar ${rec}" data-tip="${esc(this._tip(p, t))}" style="height:${Math.max(0.5, y(p.v))}%;background:${rec === "rec" ? "" : colorOf(t, p.v)}"></div>`;
         })
         .join("");
       marks = `<div class="bars">${bars}</div>`;
     }
     const legend = `<div class="legend mono muted small">${
       kind === "line" ? `<span style="color:${t.accent}">━ 7-DAY AVERAGE</span><span>─ DAILY</span>` : ""
-    }<span style="color:#fcee0a">┄ Ø ${fmt(avg)} ${esc(t.unit)} OVER THESE ${points.length} DAYS</span></div>`;
+    }<span style="color:#e8f9ff">┄ Ø ${fmt(avg)} ${esc(t.unit)} OVER THESE ${points.length} DAYS</span>${lines
+      .map((l) => `<span style="color:${l.c}">┄ ${fmt(l.v)}</span>`)
+      .join("")}</div>`;
     return `
       <div class="plot" role="img" aria-label="${esc(t.name)} per day, ${points.length} days, average ${fmt(avg)}">
         <div class="yaxis mono">${labels}</div>
@@ -605,7 +670,13 @@ class RecapPanel extends HTMLElement {
       for (let i = 0; i < 7; i++) {
         const d = addDays(w, i);
         const v = byKey.get(keyOf(d));
-        const style = v === undefined ? "background:rgba(255,255,255,.02)" : `background:${hexA(t.accent, 0.08 + (v / max) * 0.82)}`;
+        const b = band(t, v);
+        const style =
+          v === undefined
+            ? "background:rgba(255,255,255,.02)"
+            : b
+              ? `background:${hexA(b, 0.8)}`
+              : `background:${hexA(t.accent, 0.08 + (v / max) * 0.82)}`;
         col += `<div class="wcell" style="${style}" data-tip="${WEEKDAY_NAMES[i].slice(0, 3)} ${longDate(keyOf(d))} · ${v === undefined ? "no data" : fmt(v) + " " + esc(t.unit)}"></div>`;
       }
       cols += `<div class="wcol">${col}</div>`;
@@ -631,7 +702,7 @@ class RecapPanel extends HTMLElement {
         (a, i) => `
         <div class="wd-col">
           <span class="mono small">${fmt(a)}</span>
-          <div class="wd-bar" data-tip="${WEEKDAY_NAMES[i]} · Ø ${fmt(a)} ${esc(t.unit)} over ${cnt[i]} days" style="height:${a === null || !max ? 0 : (a / max) * 100}%;background:${a === max ? "#fcee0a" : hexA(t.accent, 0.55)}"></div>
+          <div class="wd-bar" data-tip="${WEEKDAY_NAMES[i]} · Ø ${fmt(a)} ${esc(t.unit)} over ${cnt[i]} days" style="height:${a === null || !max ? 0 : (a / max) * 100}%;background:${t.hasBands ? band(t, a) || "transparent" : a === max ? "#fcee0a" : hexA(t.accent, 0.55)}"></div>
           <span class="mono small muted">${WEEKDAYS[i]}</span>
         </div>`
       )
@@ -649,13 +720,14 @@ class RecapPanel extends HTMLElement {
     }
     const keys = [...months.keys()].sort().reverse().slice(0, 12);
     const vals = keys.map((k) => aggregate(months.get(k), t.month_agg));
+    const perDay = keys.map((k) => aggregate(months.get(k), "avg"));
     const max = Math.max(0, ...vals);
     const rows = keys
       .map(
         (k, i) => `
         <div class="m-row">
           <span class="mono small m-l">${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)}</span>
-          <div class="m-track"><div style="width:${max ? (vals[i] / max) * 100 : 0}%;background:${vals[i] === max ? "#fcee0a" : t.accent}"></div></div>
+          <div class="m-track"><div style="width:${max ? (vals[i] / max) * 100 : 0}%;background:${t.hasBands ? band(t, perDay[i]) : vals[i] === max ? "#fcee0a" : t.accent}"></div></div>
           <span class="mono m-v">${fmt(vals[i])}</span>
           <span class="mono small muted m-d">${months.get(k).length} d</span>
         </div>`
@@ -664,6 +736,154 @@ class RecapPanel extends HTMLElement {
     return `<section class="card"><span class="kicker" style="color:${t.accent}">MONTHS · ${t.month_agg === "avg" ? "AVERAGE" : "TOTAL"}</span>${rows || '<span class="muted">No data yet.</span>'}</section>`;
   }
 }
+
+// Colour of a value by the tracker's limits, or null when it has none.
+function band(t, v) {
+  if (v === null || v === undefined || !t.hasBands) return null;
+  const lo = t.band_low ?? -Infinity;
+  const hi = t.band_high ?? Infinity;
+  if (t.lower_is_better) return v < lo ? BAND.green : v < hi ? BAND.yellow : BAND.red;
+  return v < lo ? BAND.red : v < hi ? BAND.yellow : BAND.green;
+}
+
+const colorOf = (t, v) => band(t, v) || t.accent;
+
+// The limits as chart lines, each in the colour of the zone that starts there.
+function bandLines(t) {
+  const out = [];
+  if (t.band_low != null) out.push({ v: t.band_low, c: BAND.yellow });
+  if (t.band_high != null) out.push({ v: t.band_high, c: t.lower_is_better ? BAND.red : BAND.green });
+  return out;
+}
+
+// ---------- milestones ----------
+
+const STREAK_TIERS = [3, 7, 14, 30, 60, 100, 200, 365];
+const MIN_DAYS_FOR_RECORDS = 7; // no "new record" noise while the history is still short
+
+// Round totals (1, 2, 5 × 10^n) starting at roughly ten typical days.
+function totalTiers(points, upTo) {
+  const sorted = points.map((p) => p.v).sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)] || 1;
+  const base = Math.max(1, median * 10);
+  const tiers = [];
+  for (let mag = 10 ** Math.floor(Math.log10(base)); tiers.length < 60; mag *= 10) {
+    for (const m of [1, 2, 5]) {
+      const v = m * mag;
+      if (v < base) continue;
+      tiers.push(v);
+      if (v > upTo) return tiers;
+    }
+  }
+  return tiers;
+}
+
+// Walk the cumulative sum and note the day each tier was passed.
+function totalEvents(points, tiers, label, t) {
+  const events = [];
+  let sum = 0;
+  let i = 0;
+  for (const p of points) {
+    sum += p.v;
+    while (i < tiers.length && sum >= tiers[i]) {
+      events.push({ key: p.key, kind: "total", title: `${label}${fmtBig(tiers[i])} ${t.unit}`, value: tiers[i] });
+      i += 1;
+    }
+  }
+  const next = i < tiers.length ? { target: tiers[i], current: sum, title: `${label}${fmtBig(tiers[i])} ${t.unit}` } : null;
+  return { events, next, sum };
+}
+
+const isGreen = (t, v) => t.hasBands && band(t, v) === BAND.green;
+
+function milestones(t, today) {
+  const pts = t.points;
+  const events = [];
+  const next = [];
+  if (!pts.length) return { events, next, streak: null };
+  const todayKey = keyOf(today);
+
+  // 1. Totals, all time and (once there is history from earlier years) this year.
+  const allTime = totalEvents(pts, totalTiers(pts, pts.reduce((a, p) => a + p.v, 0)), "", t);
+  events.push(...allTime.events);
+  if (allTime.next) next.push({ ...allTime.next, kind: "total" });
+  const year = today.getFullYear();
+  if (pts[0].date.getFullYear() < year) {
+    const yearPts = pts.filter((p) => p.date.getFullYear() === year);
+    if (yearPts.length) {
+      const yr = totalEvents(yearPts, totalTiers(pts, yearPts.reduce((a, p) => a + p.v, 0)), `${year}: `, t);
+      events.push(...yr.events);
+      if (yr.next) next.push({ ...yr.next, kind: "total" });
+    }
+  }
+
+  // 2. Records: a new best day, a new best (finished) month.
+  let best = null;
+  pts.forEach((p, i) => {
+    if (best !== null && i >= MIN_DAYS_FOR_RECORDS && p.v > best) {
+      events.push({ key: p.key, kind: "record", title: `New best day: ${fmt(p.v)} ${t.unit}`, value: p.v });
+    }
+    if (best === null || p.v > best) best = p.v;
+  });
+  const months = new Map();
+  for (const p of pts) {
+    const k = p.key.slice(0, 7);
+    if (!months.has(k)) months.set(k, []);
+    months.get(k).push(p);
+  }
+  const thisMonth = todayKey.slice(0, 7);
+  let bestMonth = null;
+  [...months.keys()].sort().forEach((k, i) => {
+    if (k === thisMonth) return;
+    const v = aggregate(months.get(k), t.month_agg);
+    if (bestMonth !== null && i >= 1 && v > bestMonth) {
+      const last = months.get(k)[months.get(k).length - 1].key;
+      events.push({ key: last, kind: "record", title: `Best month yet: ${MONTHS[Number(k.slice(5, 7)) - 1]} · ${fmt(v)} ${t.unit}`, value: v });
+    }
+    if (bestMonth === null || v > bestMonth) bestMonth = v;
+  });
+
+  // 3. Streaks of green days in a row (needs colour limits). Days without data break a streak.
+  let streak = null;
+  if (t.hasBands) {
+    let run = 0;
+    let bestRun = 0;
+    let bestEnd = null;
+    let prev = null;
+    for (const p of pts) {
+      const consecutive = prev && Math.round((p.date - prev) / 86400000) === 1;
+      if (isGreen(t, p.v)) {
+        run = consecutive || run === 0 ? run + 1 : 1;
+        if (STREAK_TIERS.includes(run)) events.push({ key: p.key, kind: "streak", title: `${run} green days in a row`, value: run });
+        if (run > bestRun) {
+          bestRun = run;
+          bestEnd = p.key;
+        }
+      } else if (p.key !== todayKey) {
+        run = 0; // today still counts as open
+      }
+      prev = p.date;
+    }
+    // A streak is still alive if it reaches yesterday (today may still turn green).
+    const lastGreen = [...pts].reverse().find((p) => isGreen(t, p.v));
+    const gap = lastGreen ? Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()) - lastGreen.date) / 86400000) : 99;
+    const current = gap <= 1 ? run : 0;
+    streak = { current, best: bestRun, bestEnd };
+    const target = STREAK_TIERS.find((x) => x > current);
+    if (target) next.push({ kind: "streak", target, current, title: `${target} green days in a row` });
+  }
+
+  events.sort((a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
+  return { events, next, streak };
+}
+
+function fmtBig(v) {
+  if (v >= 1e6) return `${fmt(v / 1e6, 1)} Mio.`;
+  return fmt(v, 0);
+}
+
+const MS_ICON = { total: "Σ", record: "▲", streak: "≫" };
+const MS_COLOR = { total: "#00f0ff", record: "#fcee0a", streak: "#1ded83" };
 
 // Round axis steps (1, 2, 2.5, 5 × 10^n) with 3–5 grid lines above zero.
 function niceScale(max) {
@@ -732,6 +952,7 @@ h1{margin:0;font-size:60px;line-height:1;font-weight:700;letter-spacing:.08em}
 .spark{position:relative;z-index:2;height:44px;display:flex;align-items:flex-end;gap:3px;border-bottom:1px solid var(--line)}
 .bar{flex:1;min-width:1px;background:var(--accent,var(--cyan));opacity:.6}
 .bar.rec{background:var(--yellow);opacity:1;box-shadow:0 0 10px var(--yellow)}
+.bar.recb{opacity:1;box-shadow:0 0 0 1px #fff,0 0 12px rgba(255,255,255,.6)}
 .bar.future{opacity:.15}
 .heat{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
 .wd{font-size:11px;color:var(--muted);text-align:center}
@@ -749,11 +970,12 @@ select{background:var(--card);color:var(--primary-text-color,#e8f9ff);border:1px
 .ylab{position:absolute;right:0;transform:translateY(50%)}
 .area{position:relative;flex:1;border-bottom:1px solid var(--line);border-left:1px solid var(--line)}
 .gline{position:absolute;left:0;right:0;border-top:1px solid rgba(0,240,255,.08)}
-.avgline{position:absolute;left:0;right:0;border-top:1px dashed rgba(252,238,10,.7);z-index:2;pointer-events:none}
+.avgline{position:absolute;left:0;right:0;border-top:1px dashed rgba(232,249,255,.55);z-index:2;pointer-events:none}
 .bars{position:absolute;inset:0 0 0 2px;display:flex;align-items:flex-end;gap:2px}
 .bars .bar{opacity:.7;cursor:crosshair}
 .bars .bar:hover{opacity:1;filter:brightness(1.3)}
-.bars .bar.rec{opacity:1}
+.bars .bar.rec,.bars .bar.recb{opacity:1}
+.bandline{position:absolute;left:0;right:0;border-top:1px dashed;opacity:1;z-index:2;pointer-events:none}
 .strips{align-items:stretch;gap:0;z-index:3}
 .strip{flex:1;cursor:crosshair}
 .strip:hover{background:rgba(255,255,255,.06)}
@@ -780,6 +1002,16 @@ select{background:var(--card);color:var(--primary-text-color,#e8f9ff);border:1px
 .m-track div{height:100%}
 .m-v{font-size:18px;text-align:right}
 .m-d{text-align:right}
+.ms-row{display:flex;align-items:center;gap:14px;border-bottom:1px solid rgba(0,240,255,.12);padding:6px 0}
+.ms-ico{width:34px;height:34px;flex:none;display:flex;align-items:center;justify-content:center;border:1px solid;font-size:17px}
+.ms-t{font-size:17px;font-weight:600}
+.nx-row{display:flex;flex-direction:column;gap:4px;padding:4px 0}
+.nx-top{display:flex;justify-content:space-between;gap:12px}
+.nx-track{height:6px;background:rgba(255,255,255,.06)}
+.nx-track div{height:100%}
+.streak{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.streak b{display:block;font-size:30px;font-weight:400}
+.streak small{font-size:11px;letter-spacing:.08em}
 .empty{color:var(--muted);padding:48px 0;font-family:'Share Tech Mono',monospace;letter-spacing:.1em;line-height:2}
 @media (max-width:600px){.page{padding:64px 14px 40px}h1{font-size:44px}.grid,.grid2{grid-template-columns:1fr}.big{font-size:40px}}
 `;
