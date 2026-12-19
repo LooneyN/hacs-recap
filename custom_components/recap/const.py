@@ -20,6 +20,7 @@ CONF_NAME = "name"
 CONF_MODE = "mode"
 CONF_MONTH_AGG = "month_agg"
 CONF_REMOVE = "remove"
+CONF_REIMPORT = "reimport"
 
 # How the value of one day is derived from the samples of that day.
 MODE_MAX = "max"  # highest value of the day (daily counters, e.g. steps)

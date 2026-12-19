@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP, STATE_UNAVAILABLE, STA
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
@@ -30,7 +32,10 @@ from .const import (
     PANEL_URL,
     STATIC_URL,
 )
+from .importer import async_import_history
 from .store import RecapStore
+
+_LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -89,6 +94,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.async_on_unload(
             async_track_state_change_event(hass, list(modes), _state_changed)
         )
+
+    async def _import_missing() -> None:
+        for entity_id, mode in modes.items():
+            if entity_id in store.imported:
+                continue
+            try:
+                days = await async_import_history(hass, entity_id, mode)
+            except Exception:  # noqa: BLE001 - never break setup over an import
+                _LOGGER.exception("History import failed for %s", entity_id)
+                continue
+            added = store.merge_import(entity_id, days)
+            _LOGGER.info("Recap imported %s past days for %s", added, entity_id)
+
+    @callback
+    def _start_import(_: HomeAssistant) -> None:
+        entry.async_create_background_task(
+            hass, _import_missing(), f"{DOMAIN}_history_import"
+        )
+
+    entry.async_on_unload(async_at_started(hass, _start_import))
 
     async def _save_on_stop(_: Event) -> None:
         await store.async_save_now()

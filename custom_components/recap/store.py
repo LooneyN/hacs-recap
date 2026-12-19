@@ -31,19 +31,40 @@ class RecapStore:
     def __init__(self, hass: HomeAssistant) -> None:
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self.days: dict[str, dict[str, dict[str, Any]]] = {}
+        self.imported: set[str] = set()
 
     async def async_load(self) -> None:
         data = await self._store.async_load()
         if data:
             self.days = data.get("days", {})
+            self.imported = set(data.get("imported", []))
 
     def record(self, entity_id: str, day_key: str, value: float) -> None:
         per_entity = self.days.setdefault(entity_id, {})
         per_entity[day_key] = update_day(per_entity.get(day_key), value)
         self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
 
+    def merge_import(self, entity_id: str, days: dict[str, dict[str, Any]]) -> int:
+        """Add imported days; days already stored are never overwritten."""
+        per_entity = self.days.setdefault(entity_id, {})
+        added = 0
+        for key, agg in days.items():
+            if key not in per_entity:
+                per_entity[key] = agg
+                added += 1
+        self.imported.add(entity_id)
+        self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
+        return added
+
+    def reset_for_reimport(self, entity_id: str, keep_day: str) -> None:
+        """Drop all stored days except keep_day and mark the entity for import."""
+        per_entity = self.days.get(entity_id, {})
+        self.days[entity_id] = {k: v for k, v in per_entity.items() if k == keep_day}
+        self.imported.discard(entity_id)
+        self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
+
     def _data_to_save(self) -> dict[str, Any]:
-        return {"days": self.days}
+        return {"days": self.days, "imported": sorted(self.imported)}
 
     async def async_save_now(self) -> None:
         await self._store.async_save(self._data_to_save())

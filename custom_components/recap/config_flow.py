@@ -8,6 +8,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
+from homeassistant.util import dt as dt_util
 from homeassistant.helpers.selector import (
     EntitySelector,
     EntitySelectorConfig,
@@ -22,6 +23,7 @@ from .const import (
     CONF_MODE,
     CONF_MONTH_AGG,
     CONF_NAME,
+    CONF_REIMPORT,
     CONF_REMOVE,
     CONF_TRACKED,
     DEFAULT_MODE,
@@ -61,7 +63,7 @@ class RecapOptionsFlow(OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="init", menu_options=["add", "remove"])
+        return self.async_show_menu(step_id="init", menu_options=["add", "remove", "reimport"])
 
     async def async_step_add(
         self, user_input: dict[str, Any] | None = None
@@ -133,3 +135,32 @@ class RecapOptionsFlow(OptionsFlow):
             }
         )
         return self.async_show_form(step_id="remove", data_schema=schema)
+
+    async def async_step_reimport(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Throw away stored past days and import them again from the recorder."""
+        tracked = self.config_entry.options.get(CONF_TRACKED, [])
+        if not tracked:
+            return self.async_abort(reason="nothing_tracked")
+        if user_input is not None:
+            runtime = self.hass.data.get(DOMAIN)
+            if runtime:
+                today = dt_util.now().date().isoformat()
+                for entity_id in user_input.get(CONF_REIMPORT, []):
+                    runtime["store"].reset_for_reimport(entity_id, today)
+                await runtime["store"].async_save_now()
+            self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
+            return self.async_create_entry(data=dict(self.config_entry.options))
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_REIMPORT): SelectSelector(
+                    SelectSelectorConfig(
+                        options=[t[CONF_ENTITY_ID] for t in tracked],
+                        multiple=True,
+                        mode=SelectSelectorMode.LIST,
+                    )
+                )
+            }
+        )
+        return self.async_show_form(step_id="reimport", data_schema=schema)

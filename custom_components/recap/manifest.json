@@ -4,6 +4,7 @@
   "codeowners": ["@LooneyN"],
   "config_flow": true,
   "dependencies": ["http", "frontend", "panel_custom", "websocket_api"],
+  "after_dependencies": ["recorder"],
   "documentation": "https://github.com/LooneyN/hacs-recap",
   "integration_type": "service",
   "iot_class": "calculated",
