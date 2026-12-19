@@ -27,6 +27,7 @@ CONF_BAND_HIGH = "band_high"
 CONF_LOWER_BETTER = "lower_is_better"
 CONF_ATTRIBUTE = "attribute"
 CONF_UNIT = "unit"
+CONF_PHRASE = "recap_phrase"
 
 # How the value of one day is derived from the samples of that day.
 MODE_MAX = "max"  # highest value of the day (daily counters, e.g. steps)

@@ -10,6 +10,7 @@ const ACCENTS = ["#00f0ff", "#b266ff", "#7dff6a", "#ff2a6d", "#fcee0a", "#ff2a3a
 const BAND = { red: "#ff6159", yellow: "#ffd741", green: "#1ded83" };
 const WEEKDAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 const WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 const PERIODS = [
   ["week", "WEEK"],
@@ -79,18 +80,20 @@ function pct(now, before) {
 function series(days, mode) {
   const keys = Object.keys(days || {}).sort();
   if (mode === "increase") {
-    // Growth of a rising counter: highest value of the day minus the last value
-    // before it. A drop (counter reset or replaced device) counts from zero.
+    // Growth of a rising counter: highest value of the day minus the highest value
+    // before it. Only when the whole day stays below that (a real reset or a new
+    // device) does it count from the day's own low; a brief dip that recovers is a
+    // glitch (e.g. the sensor reporting 0 for a moment) and is ignored.
     const out = [];
-    let prevLast = null;
+    let prevHigh = null;
     for (const key of keys) {
       const agg = days[key];
       let v;
-      if (prevLast === null) v = agg.mx - agg.f;
-      else if (agg.mn < prevLast) v = agg.mx - agg.mn;
-      else v = agg.mx - prevLast;
+      if (prevHigh === null) v = agg.mx - agg.f;
+      else if (agg.mx < prevHigh) v = agg.mx - agg.mn;
+      else v = agg.mx - prevHigh;
       out.push({ key, date: dateOf(key), v: Math.max(0, v) });
-      prevLast = agg.l;
+      prevHigh = agg.mx < (prevHigh ?? -Infinity) ? agg.mx : Math.max(prevHigh ?? -Infinity, agg.mx);
     }
     return out;
   }
@@ -105,11 +108,20 @@ function aggregate(points, how) {
   return how === "avg" ? sum / points.length : sum;
 }
 
-function best(points) {
+// Best day: the highest value, or the lowest for trackers where less is better.
+// For those, today is left out while it runs (a fresh morning would always win).
+function best(points, t) {
+  const lower = t && t.lower_is_better;
+  const todayKey = keyOf(new Date());
   let top = null;
-  for (const p of points) if (!top || p.v > top.v) top = p;
+  for (const p of points) {
+    if (lower && p.key === todayKey && points.length > 1) continue;
+    if (!top || (lower ? p.v < top.v : p.v > top.v)) top = p;
+  }
   return top;
 }
+
+const isBetter = (t, a, b) => (t.lower_is_better ? a < b : a > b);
 
 // Start (inclusive) of the period containing `today`, and of the one before it.
 function periodRange(period, today, firstDate) {
@@ -143,12 +155,33 @@ function periodRange(period, today, firstDate) {
   return { start: firstDate || t, end: addDays(t, 1), prevStart: null, prevEnd: null, label: "ALL TIME", prevLabel: null };
 }
 
+function isoWeek(d) {
+  const x = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  x.setUTCDate(x.getUTCDate() + 4 - (x.getUTCDay() || 7));
+  const y = new Date(Date.UTC(x.getUTCFullYear(), 0, 1));
+  return Math.ceil(((x - y) / 86400000 + 1) / 7);
+}
+
+// Headline for the period on view, e.g. "DECEMBER 2026" or "WEEK 51 · 14.12. – 20.12.2026".
+function periodTitle(period, range) {
+  const s = range.start;
+  if (period === "week") {
+    const last = keyOf(addDays(range.end, -1));
+    return `WEEK ${isoWeek(s)} · ${shortDate(keyOf(s))} – ${longDate(last)}`;
+  }
+  if (period === "month") return `${MONTH_NAMES[s.getMonth()].toUpperCase()} ${s.getFullYear()}`;
+  if (period === "year") return String(s.getFullYear());
+  return "ALL TIME";
+}
+
 const within = (points, start, end) => points.filter((p) => p.date >= start && p.date < end);
 
 // Same-length window before `start`, so a running period compares fairly.
+// A finished period compares with the whole previous one.
 function comparable(points, range, today) {
   if (!range.prevStart) return null;
-  const elapsed = Math.round((today - range.start) / 86400000) + 1;
+  const ref = today < range.end ? today : addDays(range.end, -1);
+  const elapsed = Math.round((ref - range.start) / 86400000) + 1;
   const prevEnd = addDays(range.prevStart, elapsed);
   return within(points, range.prevStart, prevEnd < range.prevEnd ? prevEnd : range.prevEnd);
 }
@@ -165,6 +198,10 @@ class RecapPanel extends HTMLElement {
     this._chart = "bars";
     this._detail = null; // key of the tracker shown in detail view
     this._heatEntity = null;
+    this._recapPick = null;
+    this._anchor = null; // a day inside the period on view; null = today // "YYYY-MM" or "YYYY" chosen for the recap
+    this._story = null; // { period, idx } while a recap is playing
+    this._onKey = (e) => this._storyKey(e);
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
     this.shadowRoot.addEventListener("pointerover", (e) => this._showTip(e));
     this.shadowRoot.addEventListener("pointermove", (e) => this._moveTip(e));
@@ -188,7 +225,48 @@ class RecapPanel extends HTMLElement {
     this._panel = v;
   }
 
+  disconnectedCallback() {
+    window.removeEventListener("keydown", this._onKey);
+  }
+
+  _anchorDate() {
+    return this._anchor ? new Date(this._anchor) : new Date();
+  }
+
+  // Move the period on view back (-1) or forward (+1), never past today.
+  _shift(dir) {
+    const a = this._anchorDate();
+    let d;
+    if (this._period === "week") d = addDays(a, 7 * dir);
+    else if (this._period === "month") d = new Date(a.getFullYear(), a.getMonth() + dir, 1);
+    else if (this._period === "year") d = new Date(a.getFullYear() + dir, 0, 1);
+    else return;
+    const today = new Date();
+    if (d > today) this._anchor = null;
+    else this._anchor = d.getTime();
+  }
+
+  _storyKey(e) {
+    if (!this._story) return;
+    if (e.key === "ArrowRight" || e.key === " ") this._storyStep(1);
+    else if (e.key === "ArrowLeft") this._storyStep(-1);
+    else if (e.key === "Escape") {
+      this._story = null;
+      this._render();
+    } else return;
+    e.preventDefault();
+  }
+
+  _storyStep(dir) {
+    const n = this._storyCards ? this._storyCards.length : 0;
+    const next = this._story.idx + dir;
+    if (next >= n) this._story = null;
+    else this._story.idx = Math.max(0, next);
+    this._render();
+  }
+
   connectedCallback() {
+    window.addEventListener("keydown", this._onKey);
     if (!document.querySelector(`link[data-recap-font]`)) {
       const link = document.createElement("link");
       link.rel = "stylesheet";
@@ -217,8 +295,17 @@ class RecapPanel extends HTMLElement {
     const el = e.target.closest("[data-act]");
     if (!el) return;
     const { act, val } = el.dataset;
-    if (act === "heat") return; // the select is handled on change; re-rendering here would close it
-    if (act === "period") this._period = val;
+    if (el.tagName === "SELECT") return; // handled on change; re-rendering here would close it
+    if (act === "play") {
+      this._story = { period: this._recapPick || this._defaultRecap(), idx: 0 };
+    } else if (act === "story-next") return this._storyStep(1);
+    else if (act === "story-prev") return this._storyStep(-1);
+    else if (act === "story-close") this._story = null;
+    if (act === "period") {
+      this._period = val;
+      this._anchor = null;
+    } else if (act === "shift") this._shift(Number(val));
+    else if (act === "now") this._anchor = null;
     else if (act === "chart") this._chart = val;
     else if (act === "open") {
       this._detail = val;
@@ -265,6 +352,8 @@ class RecapPanel extends HTMLElement {
     if (e.target.dataset.act === "heat") {
       this._heatEntity = e.target.value;
       this._render();
+    } else if (e.target.dataset.act === "recap-pick") {
+      this._recapPick = e.target.value;
     }
   }
 
@@ -314,25 +403,39 @@ class RecapPanel extends HTMLElement {
         ${this._narrow ? `<button class="menu" data-act="menu" aria-label="Open sidebar">☰</button>` : ""}
         <div class="wrap">${body}</div>
       </div>
-      <div id="tip" class="tip mono" role="tooltip" hidden></div>`;
+      <div id="tip" class="tip mono" role="tooltip" hidden></div>
+      ${this._story && this._data ? this._renderStory(this._trackers()) : ""}`;
   }
 
   _renderOverview(trackers) {
     const today = new Date();
+    const anchor = this._anchorDate();
+    const range = periodRange(this._period, anchor, null);
+    const isNow = today >= range.start && today < range.end;
+    const canNav = this._period !== "all";
     const online = trackers.filter((t) => t.last).length;
     const tabs = PERIODS.map(
       ([id, label]) => `<button class="tab ${this._period === id ? "on" : ""}" data-act="period" data-val="${id}">${label}</button>`
     ).join("");
-    const tiles = trackers.map((t) => this._tile(t, today)).join("");
+    const tiles = trackers.map((t) => this._tile(t, today, anchor)).join("");
     return `
       <header class="head">
         <div class="titles">
           <span class="kicker red">NIGHT CITY OS // PERSONAL LOG</span>
-          <h1 class="glitch">RECAP</h1>
+          <div class="title-row">
+            <h1 class="glitch">RECAP</h1>
+            <div class="pnav">
+              ${canNav ? `<button class="pbtn" data-act="shift" data-val="-1" aria-label="Previous ${this._period}">◂</button>` : ""}
+              <span class="ptitle mono">${periodTitle(this._period, range)}</span>
+              ${canNav ? `<button class="pbtn" data-act="shift" data-val="1" aria-label="Next ${this._period}" ${isNow ? "disabled" : ""}>▸</button>` : ""}
+              ${canNav && !isNow ? `<button class="pnow mono" data-act="now">BACK TO NOW</button>` : ""}
+            </div>
+          </div>
           <span class="mono muted small">${pad(today.getDate())}.${pad(today.getMonth() + 1)}.${today.getFullYear()} · ${online} TRACKER${online === 1 ? "" : "S"} ONLINE</span>
         </div>
         <nav class="tabs" aria-label="Period">${tabs}</nav>
       </header>
+      ${this._recapBanner(trackers)}
       <h2 class="sec">// TRACKERS</h2>
       <div class="grid">${tiles}</div>
       <h2 class="sec">// MILESTONES</h2>
@@ -342,21 +445,24 @@ class RecapPanel extends HTMLElement {
       </div>
       <h2 class="sec">// ARCHIVE</h2>
       <div class="grid2">
-        ${this._heatmapCard(trackers, today)}
+        ${this._heatmapCard(trackers, today, anchor)}
         ${this._recordsCard(trackers)}
       </div>`;
   }
 
-  _tile(t, today) {
-    const range = periodRange(this._period, today, t.first);
+  _tile(t, today, anchor) {
+    const range = periodRange(this._period, anchor, t.first);
     const cur = within(t.points, range.start, range.end);
     const prev = comparable(t.points, range, today);
     const value = aggregate(cur, t.month_agg);
     const prevValue = prev ? aggregate(prev, t.month_agg) : null;
     const change = pct(value, prevValue);
-    const top = best(cur);
-    const latest = t.todayPoint || t.last;
-    const latestLabel = t.todayPoint ? "TODAY" : t.last ? shortDate(t.last.key) : "";
+    const top = best(cur, t);
+    // Current period: today's value. Past period: its last logged day.
+    const isNow = today >= range.start && today < range.end;
+    const lastInRange = cur.length ? cur[cur.length - 1] : null;
+    const latest = isNow ? t.todayPoint || t.last : lastInRange;
+    const latestLabel = isNow && t.todayPoint ? "TODAY" : latest ? shortDate(latest.key) : "NO DATA";
     const bars = this._sparkBars(t, cur, range, today);
     const changeHtml =
       change === null
@@ -409,7 +515,14 @@ class RecapPanel extends HTMLElement {
       });
     }
     const max = Math.max(0, ...items.map((i) => i.v ?? 0));
-    const top = max > 0 ? items.findIndex((i) => i.v === max) : -1;
+    const todayTip = longDate(keyOf(today));
+    let top = -1;
+    items.forEach((i, idx) => {
+      if (i.v === null || i.future) return;
+      if (t.lower_is_better && i.tip.includes(todayTip)) return;
+      if (top < 0 || isBetter(t, i.v, items[top].v)) top = idx;
+    });
+    if (!max) top = -1;
     const bars = items
       .map((i, idx) => {
         const h = i.v === null || !max ? 0 : Math.max(2, (i.v / max) * 100);
@@ -421,17 +534,17 @@ class RecapPanel extends HTMLElement {
     return `<div class="spark" data-act="open" data-val="${esc(t.key)}">${bars}</div>`;
   }
 
-  _heatmapCard(trackers, today) {
+  _heatmapCard(trackers, today, anchor) {
     const sel = trackers.find((t) => t.key === this._heatEntity) || trackers[0];
-    const month = new Date(today.getFullYear(), today.getMonth(), 1);
-    const daysIn = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+    const month = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+    const daysIn = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0).getDate();
     const byKey = new Map(sel.points.map((p) => [p.key, p.v]));
     const vals = [...byKey.entries()].filter(([k]) => k.startsWith(keyOf(month).slice(0, 7))).map(([, v]) => v);
     const max = Math.max(0, ...vals);
     let cells = WEEKDAYS.map((w) => `<span class="wd mono">${w}</span>`).join("");
     for (let i = 0; i < weekdayIdx(month); i++) cells += `<div></div>`;
     for (let d = 1; d <= daysIn; d++) {
-      const date = new Date(today.getFullYear(), today.getMonth(), d);
+      const date = new Date(month.getFullYear(), month.getMonth(), d);
       const v = byKey.get(keyOf(date));
       const isToday = keyOf(date) === keyOf(today);
       let style;
@@ -453,7 +566,7 @@ class RecapPanel extends HTMLElement {
     return `
       <section class="card">
         <div class="tile-top">
-          <span class="kicker" style="color:${sel.accent}">${MONTHS[today.getMonth()]} ${today.getFullYear()} · HEATMAP</span>
+          <span class="kicker" style="color:${sel.accent}">${MONTHS[month.getMonth()]} ${month.getFullYear()} · HEATMAP</span>
           <select data-act="heat" aria-label="Tracker for heatmap">${options}</select>
         </div>
         <div class="heat">${cells}</div>
@@ -493,10 +606,230 @@ class RecapPanel extends HTMLElement {
     return `<section class="card"><span class="kicker" style="color:#00f0ff">NEXT UP</span>${rows || '<span class="muted">No targets yet.</span>'}</section>`;
   }
 
+  // ---------- recap story ----------
+
+  // Periods that have data: months, then years; finished ones first in the list.
+  _recapPeriods(trackers) {
+    const months = new Set();
+    for (const t of trackers) for (const p of t.points) months.add(p.key.slice(0, 7));
+    const today = new Date();
+    const thisMonth = keyOf(today).slice(0, 7);
+    const thisYear = String(today.getFullYear());
+    const list = [];
+    for (const m of [...months].sort().reverse()) {
+      const label = `${MONTH_NAMES[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+      list.push({ id: m, label: m === thisMonth ? `${label} (so far)` : label });
+    }
+    const years = [...new Set([...months].map((m) => m.slice(0, 4)))].sort().reverse();
+    for (const y of years) list.push({ id: y, label: y === thisYear ? `Year ${y} (so far)` : `Year ${y}` });
+    return list;
+  }
+
+  _defaultRecap() {
+    const d = new Date();
+    const prev = new Date(d.getFullYear(), d.getMonth() - 1, 1);
+    return `${prev.getFullYear()}-${pad(prev.getMonth() + 1)}`;
+  }
+
+  _periodLabel(id) {
+    if (id.length === 4) return id;
+    return `${MONTH_NAMES[Number(id.slice(5, 7)) - 1]} ${id.slice(0, 4)}`;
+  }
+
+  _recapBanner(trackers) {
+    const periods = this._recapPeriods(trackers);
+    if (!periods.length) return "";
+    const def = this._defaultRecap();
+    const pick = this._recapPick || (periods.some((p) => p.id === def) ? def : periods[0].id);
+    this._recapPick = pick;
+    const options = periods.map((p) => `<option value="${p.id}" ${p.id === pick ? "selected" : ""}>${esc(p.label)}</option>`).join("");
+    return `
+      <section class="banner cut">
+        <div class="titles">
+          <span class="kicker">NEW TRANSMISSION</span>
+          <span class="banner-t">Your ${esc(this._periodLabel(def))} recap is ready</span>
+        </div>
+        <div class="banner-ctl">
+          <select data-act="recap-pick" aria-label="Recap period">${options}</select>
+          <button class="play" data-act="play">PLAY RECAP ▶</button>
+        </div>
+      </section>`;
+  }
+
+  _periodRange(id) {
+    if (id.length === 4) {
+      const y = Number(id);
+      return { start: new Date(y, 0, 1), end: new Date(y + 1, 0, 1), prevStart: new Date(y - 1, 0, 1), prevEnd: new Date(y, 0, 1), prevLabel: String(y - 1), name: id, unit: "year" };
+    }
+    const y = Number(id.slice(0, 4));
+    const m = Number(id.slice(5, 7)) - 1;
+    return {
+      start: new Date(y, m, 1),
+      end: new Date(y, m + 1, 1),
+      prevStart: new Date(y, m - 1, 1),
+      prevEnd: new Date(y, m, 1),
+      prevLabel: MONTH_NAMES[(m + 11) % 12],
+      name: MONTH_NAMES[m],
+      unit: "month",
+    };
+  }
+
+  // Story cards as {bg, html}. Built from the stored days only.
+  _buildStory(trackers, id) {
+    const r = this._periodRange(id);
+    const label = this._periodLabel(id).toUpperCase();
+    const active = trackers
+      .map((t) => {
+        const pts = within(t.points, r.start, r.end);
+        const prev = within(t.points, r.prevStart, r.prevEnd);
+        return { t, pts, prev };
+      })
+      .filter((x) => x.pts.length);
+    const cards = [];
+    const days = new Set(active.flatMap((x) => x.pts.map((p) => p.key))).size;
+
+    cards.push({
+      bg: "radial-gradient(circle at 80% 15%, rgba(255,42,58,.45), transparent 55%), #07070d",
+      html: `
+        <span class="kicker red">INCOMING TRANSMISSION</span>
+        <div class="st-mid">
+          <span class="st-sub">Your recap for</span>
+          <span class="st-big st-title glitch">${label.replace(" ", "<br>")}</span>
+          <span class="st-sub">${active.length} tracker${active.length === 1 ? "" : "s"} · ${days} days logged</span>
+        </div>
+        <div class="st-tags">${active.map((x) => `<span style="border-color:${x.t.accent};color:${x.t.accent}">${esc(x.t.name)}</span>`).join("")}</div>`,
+    });
+
+    for (const { t, pts, prev } of active) {
+      const value = aggregate(pts, t.month_agg);
+      const avgNow = aggregate(pts, "avg");
+      const avgPrev = prev.length ? aggregate(prev, "avg") : null;
+      const change = pct(avgNow, avgPrev);
+      const top = best(pts, t);
+      const better = t.lower_is_better ? change !== null && change < 0 : change !== null && change > 0;
+      let extra = "";
+      if (t.hasBands) {
+        const count = { green: 0, yellow: 0, red: 0 };
+        for (const p of pts) {
+          const b = band(t, p.v);
+          if (b === BAND.green) count.green += 1;
+          else if (b === BAND.yellow) count.yellow += 1;
+          else if (b === BAND.red) count.red += 1;
+        }
+        extra = `<div class="st-bands">${["green", "yellow", "red"]
+          .map((k) => `<div style="border-color:${BAND[k]}"><b class="mono" style="color:${BAND[k]}">${count[k]}</b><small>${k.toUpperCase()} DAYS</small></div>`)
+          .join("")}</div>`;
+      } else if (t.mode === "sessions") {
+        let mins = 0;
+        let n = 0;
+        for (const p of pts) {
+          mins += t.rawDays[p.key].s;
+          n += t.rawDays[p.key].n;
+        }
+        extra = `<div class="st-bands"><div style="border-color:${t.accent}"><b class="mono">${fmt(n ? mins / n : null, 0)}</b><small>Ø MIN / SESSION</small></div><div style="border-color:${t.accent}"><b class="mono">${fmt(mins / 60, 1)}</b><small>HOURS IN TOTAL</small></div></div>`;
+      }
+      cards.push({
+        bg: `radial-gradient(circle at 20% 85%, ${hexA(t.accent, 0.3)}, transparent 60%), #07070d`,
+        html: `
+          <span class="kicker" style="color:${t.accent}">${esc(t.name).toUpperCase()} // ${label}</span>
+          <div class="st-mid">
+            <span class="st-sub">${esc(storyPhrase(t))}</span>
+            <span class="st-big mono" style="color:${(t.month_agg === "avg" && band(t, value)) || "#e8f9ff"}">${fmt(value)}</span>
+            <span class="st-sub">${esc(t.unit)}${t.month_agg === "avg" ? (storyPhrase(t) === "On average" ? " a day" : " a day on average") : ""}${
+              change === null ? "" : ` · <span style="color:${better ? BAND.green : BAND.red}">${signedPct(change)}</span> vs ${r.prevLabel}`
+            }</span>
+          </div>
+          ${extra}
+          <div class="st-foot"><span class="muted">Best day</span><span class="mono" style="color:${(top && band(t, top.v)) || "#fcee0a"}">${top ? `${fmt(top.v)} ${esc(t.unit)} · ${shortDate(top.key)}` : "–"}</span></div>`,
+      });
+    }
+
+    // Rhythm of the tracker with the most days.
+    const main = [...active].filter((x) => !x.t.lower_is_better).sort((a, b) => b.pts.length - a.pts.length)[0];
+    if (main && main.pts.length >= 7) {
+      const sums = Array(7).fill(0);
+      const cnt = Array(7).fill(0);
+      for (const p of main.pts) {
+        sums[weekdayIdx(p.date)] += p.v;
+        cnt[weekdayIdx(p.date)] += 1;
+      }
+      const avg = sums.map((x, i) => (cnt[i] ? x / cnt[i] : 0));
+      const top = Math.max(...avg);
+      const ti = avg.indexOf(top);
+      const bars = avg
+        .map(
+          (a, i) => `<div class="st-wd"><span class="mono">${fmtAxis(a)}</span><div style="height:${top ? (a / top) * 100 : 0}%;background:${i === ti ? main.t.accent : hexA(main.t.accent, 0.3)};box-shadow:${i === ti ? `0 0 16px ${main.t.accent}` : "none"}"></div><span class="mono muted">${WEEKDAYS[i]}</span></div>`
+        )
+        .join("");
+      cards.push({
+        bg: `radial-gradient(circle at 80% 20%, ${hexA(main.t.accent, 0.25)}, transparent 55%), #07070d`,
+        html: `
+          <span class="kicker" style="color:${main.t.accent}">YOUR RHYTHM // ${esc(main.t.name).toUpperCase()}</span>
+          <div class="st-mid">
+            <span class="st-big mono" style="color:${main.t.accent}">${WEEKDAY_NAMES[ti].toUpperCase()}</span>
+            <span class="st-sub">was your strongest day, with Ø ${fmt(top)} ${esc(main.t.unit)}.</span>
+          </div>
+          <div class="st-chart">${bars}</div>`,
+      });
+    }
+
+    // Milestones unlocked in the period.
+    const startKey = keyOf(r.start);
+    const endKey = keyOf(r.end);
+    const unlocked = active.flatMap((x) => x.t.ms.events.filter((e) => e.key >= startKey && e.key < endKey).map((e) => ({ e, t: x.t })));
+    if (unlocked.length) {
+      unlocked.sort((a, b) => (a.e.key < b.e.key ? -1 : 1));
+      cards.push({
+        bg: "#fcee0a",
+        dark: true,
+        html: `
+          <span class="kicker">UNLOCKED // ${label}</span>
+          <div class="st-mid"><span class="st-big mono">${unlocked.length}</span><span class="st-sub">milestone${unlocked.length === 1 ? "" : "s"} this ${r.unit}</span></div>
+          <div class="st-list">${unlocked
+            .slice(0, 6)
+            .map(({ e, t }) => `<div><span class="mono">${MS_ICON[e.kind]}</span><span>${esc(e.title)}</span><small class="mono">${esc(t.name)} · ${shortDate(e.key)}</small></div>`)
+            .join("")}</div>`,
+      });
+    }
+
+    // Debrief.
+    cards.push({
+      bg: "radial-gradient(circle at 50% 40%, rgba(178,102,255,.3), transparent 60%), #07070d",
+      html: `
+        <span class="kicker" style="color:#b266ff">${label} // DEBRIEF</span>
+        <div class="st-rows">${active
+          .map(({ t, pts }) => {
+            const v = aggregate(pts, t.month_agg);
+            return `<div><span class="muted">${esc(t.name)}</span><span class="mono" style="color:${(t.month_agg === "avg" && band(t, v)) || t.accent}">${fmt(v)} <small>${esc(t.unit)}${t.month_agg === "avg" ? " Ø" : ""}</small></span></div>`;
+          })
+          .join("")}</div>
+        <span class="st-sub">END OF TRANSMISSION</span>`,
+    });
+    return cards;
+  }
+
+  _renderStory(trackers) {
+    const cards = this._buildStory(trackers, this._story.period);
+    this._storyCards = cards;
+    const i = Math.min(this._story.idx, cards.length - 1);
+    const c = cards[i];
+    const segs = cards.map((_, k) => `<div class="${k <= i ? "on" : ""}"></div>`).join("");
+    return `
+      <div class="story-back" data-act="story-close"></div>
+      <div class="story ${c.dark ? "dark" : ""}" style="background:${c.bg}" role="dialog" aria-label="Recap ${esc(this._periodLabel(this._story.period))}">
+        <div class="st-segs">${segs}</div>
+        <div class="st-top mono"><span>RECAP // ${esc(this._periodLabel(this._story.period)).toUpperCase()}</span><span>${i + 1} / ${cards.length}</span></div>
+        <div class="st-body">${c.html}</div>
+        <button class="st-nav st-prev" data-act="story-prev" aria-label="Previous card"></button>
+        <button class="st-nav st-next" data-act="story-next" aria-label="Next card"></button>
+        <button class="st-close" data-act="story-close" aria-label="Close recap">✕</button>
+      </div>`;
+  }
+
   _recordsCard(trackers) {
     const rows = trackers
       .map((t) => {
-        const top = best(t.points);
+        const top = best(t.points, t);
         return `
         <div class="rec-row">
           <div class="titles"><span class="rec-t">${esc(t.name)} · best day</span><span class="mono muted small">${top ? longDate(top.key) : "NO DATA YET"}</span></div>
@@ -516,14 +849,15 @@ class RecapPanel extends HTMLElement {
       ([id, label]) => `<button class="tab ${this._chart === id ? "on" : ""}" data-act="chart" data-val="${id}">${label}</button>`
     ).join("");
 
-    const mRange = periodRange("month", today, t.first);
+    const mRange = periodRange("month", this._anchorDate(), t.first);
+    const monthNow = today >= mRange.start && today < mRange.end;
     const thisMonth = within(pts, mRange.start, mRange.end);
     const lastMonth = within(pts, mRange.prevStart, mRange.prevEnd);
     const avg = (a) => (a.length ? a.reduce((s, p) => s + p.v, 0) / a.length : null);
     const change = pct(avg(thisMonth), avg(lastMonth));
-    const top = best(pts);
+    const top = best(pts, t);
     const kpis = [
-      [`${mRange.label} SO FAR`, fmt(aggregate(thisMonth, t.month_agg)), `${thisMonth.length} days · Ø ${fmt(avg(thisMonth))}`, (t.month_agg === "avg" && band(t, avg(thisMonth))) || "#e8f9ff"],
+      [monthNow ? `${mRange.label} SO FAR` : mRange.label, fmt(aggregate(thisMonth, t.month_agg)), `${thisMonth.length} days · Ø ${fmt(avg(thisMonth))}`, (t.month_agg === "avg" && band(t, avg(thisMonth))) || "#e8f9ff"],
       [mRange.prevLabel, fmt(aggregate(lastMonth, t.month_agg)), `Ø ${fmt(avg(lastMonth))} / day`, (t.month_agg === "avg" && band(t, avg(lastMonth))) || "#e8f9ff"],
       ["RECORD DAY", fmt(top ? top.v : null), top ? longDate(top.key) : "–", (top && band(t, top.v)) || "#fcee0a"],
       [`${mRange.label} VS ${mRange.prevLabel}`, signedPct(change), "Ø per day", change === null ? "#e8f9ff" : change >= 0 ? "#7dff6a" : "#ff2a3a"],
@@ -595,6 +929,7 @@ class RecapPanel extends HTMLElement {
     const lines = bandLines(t);
     const scale = niceScale(Math.max(max, ...lines.map((l) => l.v)));
     const avg = points.reduce((a, p) => a + p.v, 0) / points.length;
+    const recKey = best(points, t)?.key;
     const y = (v) => (scale.top ? (v / scale.top) * 100 : 0);
     const grid = scale.ticks
       .map((v) => `<div class="gline" style="bottom:${y(v)}%"></div>`)
@@ -629,7 +964,7 @@ class RecapPanel extends HTMLElement {
     } else {
       const bars = points
         .map((p) => {
-          const rec = p.v === max ? (t.hasBands ? "recb" : "rec") : "";
+          const rec = p.key === recKey ? (t.hasBands ? "recb" : "rec") : "";
           return `<div class="bar ${rec}" data-tip="${esc(this._tip(p, t))}" style="height:${Math.max(0.5, y(p.v))}%;background:${rec === "rec" ? "" : colorOf(t, p.v)}"></div>`;
         })
         .join("");
@@ -724,7 +1059,12 @@ class RecapPanel extends HTMLElement {
         </div>`
       )
       .join("");
-    const note = valid.length > 1 ? `${WEEKDAY_NAMES[avg.indexOf(max)]} is your strongest day, ${WEEKDAY_NAMES[avg.indexOf(min)]} your weakest.` : "Not enough data yet.";
+    const note =
+      valid.length < 2
+        ? "Not enough data yet."
+        : t.lower_is_better
+          ? `${WEEKDAY_NAMES[avg.indexOf(min)]} is your best day (lowest), ${WEEKDAY_NAMES[avg.indexOf(max)]} your worst.`
+          : `${WEEKDAY_NAMES[avg.indexOf(max)]} is your strongest day, ${WEEKDAY_NAMES[avg.indexOf(min)]} your weakest.`;
     return `<section class="card"><span class="kicker" style="color:${t.accent}">Ø BY WEEKDAY</span><div class="wd-chart">${bars}</div><span class="muted">${note}</span></section>`;
   }
 
@@ -764,6 +1104,17 @@ function band(t, v) {
 }
 
 const colorOf = (t, v) => band(t, v) || t.accent;
+
+// Words before the big number on a tracker's recap card.
+function storyPhrase(t) {
+  if (t.phrase) return t.phrase;
+  const unit = (t.unit || "").toLowerCase();
+  if (t.mode === "sessions") return "You had";
+  if (unit === "steps") return "You walked";
+  if (unit === "km") return "You drove";
+  if (unit === "scrobbles") return "You scrobbled";
+  return t.month_agg === "avg" ? "On average" : "In total";
+}
 
 // The limits as chart lines, each in the colour of the zone that starts there.
 function bandLines(t) {
@@ -821,6 +1172,8 @@ function milestones(t, today) {
   const todayKey = keyOf(today);
 
   // 1. Totals, all time and (once there is history from earlier years) this year.
+  //    Not for trackers where less is better: piling up screen time is no milestone.
+  if (!t.lower_is_better) {
   const allTime = totalEvents(pts, totalTiers(pts, pts.reduce((a, p) => a + p.v, 0)), "", t);
   events.push(...allTime.events);
   if (allTime.next) next.push({ ...allTime.next, kind: "total" });
@@ -833,14 +1186,16 @@ function milestones(t, today) {
       if (yr.next) next.push({ ...yr.next, kind: "total" });
     }
   }
+  }
 
   // 2. Records: a new best day, a new best (finished) month.
-  let best = null;
+  let bestDay = null;
   pts.forEach((p, i) => {
-    if (best !== null && i >= MIN_DAYS_FOR_RECORDS && p.v > best) {
+    if (t.lower_is_better && p.key === todayKey) return; // today is still running
+    if (bestDay !== null && i >= MIN_DAYS_FOR_RECORDS && isBetter(t, p.v, bestDay)) {
       events.push({ key: p.key, kind: "record", title: `New best day: ${fmt(p.v)} ${t.unit}`, value: p.v });
     }
-    if (best === null || p.v > best) best = p.v;
+    if (bestDay === null || isBetter(t, p.v, bestDay)) bestDay = p.v;
   });
   const months = new Map();
   for (const p of pts) {
@@ -853,11 +1208,11 @@ function milestones(t, today) {
   [...months.keys()].sort().forEach((k, i) => {
     if (k === thisMonth) return;
     const v = aggregate(months.get(k), t.month_agg);
-    if (bestMonth !== null && i >= 1 && v > bestMonth) {
+    if (bestMonth !== null && i >= 1 && isBetter(t, v, bestMonth)) {
       const last = months.get(k)[months.get(k).length - 1].key;
       events.push({ key: last, kind: "record", title: `Best month yet: ${MONTHS[Number(k.slice(5, 7)) - 1]} · ${fmt(v)} ${t.unit}`, value: v });
     }
-    if (bestMonth === null || v > bestMonth) bestMonth = v;
+    if (bestMonth === null || isBetter(t, v, bestMonth)) bestMonth = v;
   });
 
   // 3. Streaks of green days in a row (needs colour limits). Days without data break a streak.
@@ -945,6 +1300,13 @@ const STYLE = `
 h1{margin:0;font-size:60px;line-height:1;font-weight:700;letter-spacing:.08em}
 .glitch{text-shadow:3px 0 0 rgba(255,42,58,.75),-3px 0 0 rgba(0,240,255,.6)}
 .tabs{display:flex;flex-wrap:wrap;gap:8px}
+.title-row{display:flex;align-items:center;flex-wrap:wrap;gap:12px 24px}
+.pnav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ptitle{font-size:24px;letter-spacing:.12em;color:var(--cyan)}
+.pbtn{width:40px;height:40px;background:transparent;border:1px solid var(--line);color:var(--cyan);font-size:18px;cursor:pointer}
+.pbtn:hover:not([disabled]){border-color:var(--cyan)}
+.pbtn[disabled]{opacity:.25;cursor:default}
+.pnow{background:transparent;border:1px solid var(--yellow);color:var(--yellow);font-size:12px;letter-spacing:.15em;padding:0 12px;height:40px;cursor:pointer}
 .tab{background:transparent;border:1px solid var(--line);color:var(--muted);font:600 15px Rajdhani,sans-serif;letter-spacing:.12em;padding:10px 18px;min-height:44px;cursor:pointer}
 .tab:hover{color:var(--cyan)}
 .tab.on{background:rgba(0,240,255,.12);color:var(--cyan);border-color:var(--cyan)}
@@ -1029,6 +1391,48 @@ select{background:var(--card);color:var(--primary-text-color,#e8f9ff);border:1px
 .streak{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .streak b{display:block;font-size:30px;font-weight:400}
 .streak small{font-size:11px;letter-spacing:.08em}
+.cut{clip-path:polygon(0 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%)}
+.banner{background:var(--yellow);color:#07070d;padding:18px 26px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px}
+.banner .kicker{color:#07070d}
+.banner-t{font-size:28px;font-weight:700;letter-spacing:.03em}
+.banner-ctl{display:flex;gap:10px;flex-wrap:wrap}
+.banner select{background:#07070d;color:var(--yellow);border-color:#07070d}
+.play{background:transparent;border:2px solid #07070d;color:#07070d;font:700 18px Rajdhani,sans-serif;letter-spacing:.12em;padding:8px 18px;min-height:44px;cursor:pointer}
+.play:hover{background:#07070d;color:var(--yellow)}
+.story-back{position:fixed;inset:0;background:rgba(0,0,0,.78);backdrop-filter:blur(6px);z-index:20}
+.story{position:fixed;z-index:21;top:50%;left:50%;transform:translate(-50%,-50%);width:min(430px,94vw);height:min(780px,92vh);color:#e8f9ff;overflow:hidden;
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 24px),calc(100% - 24px) 100%,0 100%);border:1px solid rgba(0,240,255,.3)}
+.story.dark{color:#07070d}
+.story.dark .kicker,.story.dark .st-sub,.story.dark .st-top{color:#07070d}
+.st-segs{position:absolute;top:16px;left:20px;right:20px;display:flex;gap:5px;z-index:3}
+.st-segs div{flex:1;height:3px;background:rgba(122,138,160,.35)}
+.st-segs div.on{background:currentColor}
+.st-top{position:absolute;top:28px;left:20px;right:20px;display:flex;justify-content:space-between;font-size:12px;letter-spacing:.2em;color:var(--muted);z-index:3}
+.st-body{position:absolute;inset:0;padding:86px 30px 44px;display:flex;flex-direction:column;justify-content:space-between;gap:18px}
+.st-mid{display:flex;flex-direction:column;gap:10px}
+.st-big{font-size:72px;line-height:.95;font-weight:700;letter-spacing:.02em;word-break:break-word}
+.st-sub{font-size:22px;font-weight:600}
+.st-title{font-size:58px;word-break:normal}
+.st-tags{display:flex;flex-wrap:wrap;gap:8px}
+.st-tags span{border:1px solid;padding:4px 10px;font:600 14px Rajdhani,sans-serif;letter-spacing:.1em}
+.st-bands{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:10px}
+.st-bands div{border:1px solid;padding:10px 12px;display:flex;flex-direction:column}
+.st-bands b{font-size:30px;font-weight:400}
+.st-bands small{font-size:11px;letter-spacing:.1em;opacity:.8}
+.st-foot{display:flex;justify-content:space-between;font-size:18px;border-top:1px solid rgba(0,240,255,.2);padding-top:12px}
+.st-chart{height:190px;display:flex;align-items:flex-end;gap:8px}
+.st-wd{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:6px;font-size:12px}
+.st-wd div{width:100%}
+.st-list{display:flex;flex-direction:column;gap:8px}
+.st-list div{display:grid;grid-template-columns:22px 1fr;column-gap:8px;font-size:17px;font-weight:600}
+.st-list small{grid-column:2;font-size:12px;opacity:.75}
+.st-rows{display:flex;flex-direction:column;gap:14px}
+.st-rows div{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid rgba(0,240,255,.18);padding-bottom:8px;font-size:20px}
+.st-rows .mono{font-size:30px}
+.st-rows small{font-size:14px;color:var(--muted)}
+.st-nav{position:absolute;top:60px;bottom:0;width:50%;background:transparent;border:0;cursor:pointer;z-index:2}
+.st-prev{left:0}.st-next{right:0}
+.st-close{position:absolute;top:44px;right:14px;z-index:4;background:transparent;border:0;color:inherit;font-size:20px;cursor:pointer;width:44px;height:44px}
 .empty{color:var(--muted);padding:48px 0;font-family:'Share Tech Mono',monospace;letter-spacing:.1em;line-height:2}
 @media (max-width:600px){.page{padding:64px 14px 40px}h1{font-size:44px}.grid,.grid2{grid-template-columns:1fr}.big{font-size:40px}}
 `;

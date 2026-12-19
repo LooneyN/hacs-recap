@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.6.0 – 2026-12-19
+
+The first recap.
+
+### Added
+- Recap story, Wrapped style: an intro card, one card per tracker (total or daily average, change against the previous month or year, best day, green / yellow / red days for trackers with colour limits, average and total time for sessions), your strongest weekday, the milestones unlocked in the period, and a debrief.
+- The period on view is shown next to the RECAP title (e.g. "DECEMBER 2026", "WEEK 51 · 14.12. – 20.12.2026", "2026"), with ◂ / ▸ to step through past weeks, months or years and "Back to now". Tiles, comparisons, the heatmap and the detail view's month figures follow it; for a past period a tile shows its last logged day.
+- Optional "Recap phrase" per tracker, the words before the big number on its card (e.g. "You slept", "You played"). Without one, Recap picks a fitting default: "You walked" for steps, "You drove" for km, "You scrobbled" for scrobbles, "You had" for sessions, otherwise "In total" or "On average".
+- Banner on the overview announcing the latest finished month, with a picker for any month or year that has data (the running month and year included, marked "so far") to play a recap at any time.
+- Click the right half for the next card, the left half for the previous one; arrow keys, space and Escape work too.
+
+### Changed
+- Trackers where lower values are better (e.g. screen time) now treat the lowest value as the best: best day in tiles, detail view, hall of records and recap; "new best day" and "best month" records. Today is left out while it runs. They get no total milestones (piling up screen time is no achievement); green streaks stay. The weekday note names the lowest day as the best.
+
+### Fixed
+- Growth mode: a brief dip of the counter that recovers the same day (e.g. Last.fm reporting 0 for a moment) no longer counts as a reset and no longer produces a huge day.
+
 ## v0.5.0 – 2026-12-19
 
 ### Added

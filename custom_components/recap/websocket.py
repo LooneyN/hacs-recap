@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant, callback
 
 from .const import (
     CONF_ATTRIBUTE,
+    CONF_PHRASE,
     CONF_UNIT,
     CONF_BAND_HIGH,
     CONF_BAND_LOW,
@@ -52,6 +53,7 @@ def ws_get_data(
         tracked.append(
             {
                 "key": tracker_key(item),
+                "phrase": item.get(CONF_PHRASE) or "",
                 "entity_id": entity_id,
                 "attribute": attribute,
                 "name": item.get(CONF_NAME) or attrs.get("friendly_name") or entity_id,

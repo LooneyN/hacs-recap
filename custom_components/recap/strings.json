@@ -32,7 +32,8 @@
           "band_high": "Colour band: second limit (optional)",
           "lower_is_better": "Lower values are better",
           "attribute": "Attribute (optional)",
-          "unit": "Unit (optional)"
+          "unit": "Unit (optional)",
+          "recap_phrase": "Recap phrase (optional)"
         },
         "data_description": {
           "mode": "How one day is derived from the samples of that day.",
@@ -41,7 +42,8 @@
           "band_high": "Higher is better: from here on green, between the limits yellow. Lower is better: from here on red.",
           "lower_is_better": "Turn on for things you want less of, e.g. screen time.",
           "attribute": "Read this attribute instead of the state, e.g. play_count.",
-          "unit": "Shown instead of the entity's unit."
+          "unit": "Shown instead of the entity's unit.",
+          "recap_phrase": "Words before the number in the recap story, e.g. \"You slept\" or \"You played\"."
         },
         "description": "Past values are imported once from the recorder: long-term statistics where the sensor has them, otherwise the last days of raw history."
       },
@@ -76,7 +78,8 @@
           "band_high": "Colour band: second limit (optional)",
           "lower_is_better": "Lower values are better",
           "attribute": "Attribute (optional)",
-          "unit": "Unit (optional)"
+          "unit": "Unit (optional)",
+          "recap_phrase": "Recap phrase (optional)"
         },
         "data_description": {
           "mode": "How one day is derived from the samples of that day.",
@@ -85,7 +88,8 @@
           "band_high": "Higher is better: from here on green, between the limits yellow. Lower is better: from here on red.",
           "lower_is_better": "Turn on for things you want less of, e.g. screen time.",
           "attribute": "Read this attribute instead of the state, e.g. play_count.",
-          "unit": "Shown instead of the entity's unit."
+          "unit": "Shown instead of the entity's unit.",
+          "recap_phrase": "Words before the number in the recap story, e.g. \"You slept\" or \"You played\"."
         }
       }
     },
