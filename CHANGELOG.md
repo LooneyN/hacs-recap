@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.2.0 – 2026-12-19
+
+The panel gets the Night City look.
+
+### Changed
+- Panel redesigned to match the Cyberpunk theme (Rajdhani / Share Tech Mono, cut corners, neon accents); colours follow the theme's `--cp-*` variables and fall back to the active theme.
+- Overview: period tabs (week, month, year, all time); one tile per tracker with today's value, period total or average, best day, change against the same stretch of the previous period, and a bar chart (days, or months for year and all time).
+- Archive: heatmap of the current month for a selectable tracker, and a hall of records with each tracker's best day.
+
+### Added
+- Detail view per tracker (click a tile): this month, last month, record day, month-over-month change and all-time value; chart as bars, line with 7-day average, or weekly heatmap (last 120 days); average by weekday; the last 12 months.
+- Sidebar menu button on narrow screens.
+
 ## v0.1.0 – 2026-12-19
 
 First version.
