@@ -234,6 +234,7 @@ class RecapPanel extends HTMLElement {
     this._data = null;
     this._error = null;
     this._period = "month";
+    this._view = "dashboard";
     this._chart = "bars";
     this._detail = null; // key of the tracker shown in detail view
     this._heatEntity = null;
@@ -340,7 +341,10 @@ class RecapPanel extends HTMLElement {
     } else if (act === "story-next") return this._storyStep(1);
     else if (act === "story-prev") return this._storyStep(-1);
     else if (act === "story-close") this._story = null;
-    if (act === "period") {
+    if (act === "view") {
+      this._view = val;
+      this._detail = null;
+    } else if (act === "period") {
       this._period = val;
       this._anchor = null;
     } else if (act === "shift") this._shift(Number(val));
@@ -486,7 +490,8 @@ class RecapPanel extends HTMLElement {
     const anchor = this._anchorDate();
     const range = periodRange(this._period, anchor, null);
     const isNow = today >= range.start && today < range.end;
-    const canNav = this._period !== "all";
+    const ms = this._view === "milestones";
+    const canNav = !ms && this._period !== "all";
     const online = trackers.filter((t) => t.last).length;
     const tabs = PERIODS.map(
       ([id, label]) => `<button class="tab ${this._period === id ? "on" : ""}" data-act="period" data-val="${id}">${label}</button>`
@@ -501,23 +506,27 @@ class RecapPanel extends HTMLElement {
             <h1 class="glitch">RECAP</h1>
             <div class="pnav">
               ${canNav ? `<button class="pbtn" data-act="shift" data-val="-1" aria-label="Previous ${this._period}">◂</button>` : ""}
-              <span class="ptitle mono">${periodTitle(this._period, range)}</span>
+              <span class="ptitle mono">${ms ? "MILESTONES" : periodTitle(this._period, range)}</span>
               ${canNav ? `<button class="pbtn" data-act="shift" data-val="1" aria-label="Next ${this._period}" ${isNow ? "disabled" : ""}>▸</button>` : ""}
               ${canNav && !isNow ? `<button class="pnow mono" data-act="now">BACK TO NOW</button>` : ""}
             </div>
           </div>
           <span class="mono muted small">${pad(today.getDate())}.${pad(today.getMonth() + 1)}.${today.getFullYear()} · ${online} TRACKER${online === 1 ? "" : "S"} ONLINE</span>
         </div>
-        <nav class="tabs" aria-label="Period">${tabs}</nav>
+        ${ms ? "" : `<nav class="tabs" aria-label="Period">${tabs}</nav>`}
       </header>
+      <nav class="views" aria-label="View">
+        <button class="view ${ms ? "" : "on"}" data-act="view" data-val="dashboard">DASHBOARD</button>
+        <button class="view ${ms ? "on" : ""}" data-act="view" data-val="milestones">MILESTONES <span class="mono">${trackers.reduce((a, t) => a + t.ms.events.length, 0)}</span></button>
+      </nav>
       ${this._playerStrip(trackers)}
+      ${ms ? this._renderMilestones(trackers) : this._renderDashboard(trackers, tiles, today, anchor)}`;
+  }
+
+  _renderDashboard(trackers, tiles, today, anchor) {
+    return `
       <h2 class="sec">// TRACKERS</h2>
       <div class="grid">${tiles}</div>
-      <h2 class="sec">// MILESTONES</h2>
-      <div class="grid2">
-        ${this._feedCard(trackers)}
-        ${this._nextCard(trackers)}
-      </div>
       <h2 class="sec">// ARCHIVE</h2>
       <div class="grid2">
         ${this._heatmapCard(trackers, today, anchor)}
@@ -533,11 +542,12 @@ class RecapPanel extends HTMLElement {
     const prevValue = prev ? aggregate(prev, t.month_agg) : null;
     const change = pct(value, prevValue);
     const top = best(cur, t);
-    // Current period: today's value. Past period: its last logged day.
+    // Current period: today's value only (nothing logged today shows "–", not an old day).
+    // Past period: its last logged day.
     const isNow = today >= range.start && today < range.end;
     const lastInRange = cur.length ? cur[cur.length - 1] : null;
-    const latest = isNow ? t.todayPoint || t.last : lastInRange;
-    const latestLabel = isNow && t.todayPoint ? "TODAY" : latest ? shortDate(latest.key) : "NO DATA";
+    const latest = isNow ? t.todayPoint : lastInRange;
+    const latestLabel = isNow ? "TODAY" : latest ? shortDate(latest.key) : "NO DATA";
     const bars = this._sparkBars(t, cur, range, today);
     const changeHtml =
       change === null
@@ -656,11 +666,79 @@ class RecapPanel extends HTMLElement {
       </div>`;
   }
 
+  _renderMilestones(trackers) {
+    return `
+      <div class="grid2">
+        ${this._xpCard(trackers)}
+        ${this._ranksCard(trackers)}
+      </div>
+      <h2 class="sec">// UNLOCKS</h2>
+      <div class="grid2">
+        ${this._feedCard(trackers)}
+        ${this._nextCard(trackers)}
+      </div>`;
+  }
+
+  // Where the XP came from, by source.
+  _xpCard(trackers) {
+    let days = 0, green = 0, yellow = 0, ms = 0;
+    for (const t of trackers) {
+      days += t.points.length;
+      for (const p of t.points) {
+        const c = band(t, p.v);
+        if (c === BAND.green) green += 1;
+        else if (c === BAND.yellow) yellow += 1;
+      }
+      ms += t.ms.events.length;
+    }
+    const rows = [
+      ["Tracked days", days, XP_DAY, "#00f0ff"],
+      ["Green days", green, XP_BAND[BAND.green], BAND.green],
+      ["Yellow days", yellow, XP_BAND[BAND.yellow], BAND.yellow],
+      ["Milestones", ms, XP_MILESTONE, "#b266ff"],
+    ];
+    const total = rows.reduce((a, r) => a + r[1] * r[2], 0);
+    return `
+      <section class="card">
+        <span class="kicker red">XP SOURCES</span>
+        ${rows
+          .map(
+            ([label, n, each, color]) => `
+          <div class="rec-row">
+            <div class="titles"><span class="rec-t">${label}</span><span class="mono muted small">${fmt(n, 0)} × ${each} XP</span></div>
+            <span class="mono rec-v" style="color:${color}">${fmt(n * each, 0)} <small>XP</small></span>
+          </div>`
+          )
+          .join("")}
+        <div class="rec-row"><span class="rec-t">Total</span><span class="mono rec-v" style="color:#ff2a3a">${fmt(total, 0)} <small>XP</small></span></div>
+      </section>`;
+  }
+
+  // The rank ladder with the current rank highlighted.
+  _ranksCard(trackers) {
+    const lv = levelOf(xpItems(trackers).reduce((a, x) => a + x.xp, 0));
+    let floor = 0;
+    const xpAt = [0];
+    for (let n = 1; n < 40; n++) xpAt.push((floor += xpStep(n)));
+    const rows = RANKS.map(([from, name], i) => {
+      const to = RANKS[i + 1] ? RANKS[i + 1][0] - 1 : null;
+      const on = lv.rank === name;
+      const done = lv.level > (to || Infinity);
+      const color = on ? "#ff2a3a" : done ? "#e8f9ff" : "var(--muted)";
+      return `
+          <div class="rec-row${on ? " rank-on" : ""}">
+            <div class="titles"><span class="rec-t" style="color:${color}">${on ? "▸ " : ""}${name}</span><span class="mono muted small">LVL ${pad(from)}${to ? "–" + pad(to) : "+"}</span></div>
+            <span class="mono small ${on ? "" : "muted"}">${done ? "✓" : on ? `LVL ${pad(lv.level)}` : `${fmt(xpAt[from - 1], 0)} XP`}</span>
+          </div>`;
+    }).join("");
+    return `<section class="card"><span class="kicker yellow">RANKS</span>${rows}</section>`;
+  }
+
   _feedCard(trackers) {
     const all = trackers.flatMap((t) => t.ms.events.map((e) => ({ e, t })));
     all.sort((a, b) => (a.e.key < b.e.key ? 1 : a.e.key > b.e.key ? -1 : 0));
-    const rows = all.slice(0, 8).map(({ e, t }) => this._msRow(e, t)).join("");
-    return `<section class="card"><span class="kicker yellow">LATEST UNLOCKS</span>${rows || '<span class="muted">Nothing unlocked yet.</span>'}</section>`;
+    const rows = all.map(({ e, t }) => this._msRow(e, t)).join("");
+    return `<section class="card"><span class="kicker yellow">ALL UNLOCKS · ${all.length} · NEWEST FIRST</span><div class="ms-scroll">${rows || '<span class="muted">Nothing unlocked yet.</span>'}</div></section>`;
   }
 
   _playerStrip(trackers) {
@@ -709,8 +787,8 @@ class RecapPanel extends HTMLElement {
   _nextCard(trackers) {
     const all = trackers.flatMap((t) => t.ms.next.map((n) => ({ n, t })));
     all.sort((a, b) => b.n.current / b.n.target - a.n.current / a.n.target);
-    const rows = all.slice(0, 6).map(({ n, t }) => this._progressRow(n, t)).join("");
-    return `<section class="card"><span class="kicker" style="color:#00f0ff">NEXT UP</span>${rows || '<span class="muted">No targets yet.</span>'}</section>`;
+    const rows = all.map(({ n, t }) => this._progressRow(n, t)).join("");
+    return `<section class="card"><span class="kicker" style="color:#00f0ff">NEXT UP</span><div class="ms-scroll">${rows || '<span class="muted">No targets yet.</span>'}</div></section>`;
   }
 
   // ---------- recap story ----------
@@ -1607,6 +1685,13 @@ select{background:var(--card);color:var(--primary-text-color,#e8f9ff);border:1px
 .pl-box{border:1px solid;padding:10px 16px;display:flex;flex-direction:column;gap:2px;min-width:180px;max-width:280px}
 .pl-k{font-size:12px;letter-spacing:.15em}
 .pl-v{font-size:18px;font-weight:700}
+.views{display:flex;gap:0;margin:0 0 22px;border-bottom:1px solid var(--line)}
+.view{background:transparent;border:0;border-bottom:3px solid transparent;color:var(--muted);font:700 17px Rajdhani,sans-serif;letter-spacing:.2em;padding:12px 22px 10px;min-height:44px;cursor:pointer}
+.view span{font-size:13px;margin-left:6px;color:var(--yellow,#fcee0a)}
+.view.on{color:#e8f9ff;border-bottom-color:var(--red)}
+.view:hover{color:#e8f9ff}
+.ms-scroll{max-height:640px;overflow-y:auto;display:flex;flex-direction:column;gap:inherit;padding-right:6px;scrollbar-width:thin;scrollbar-color:rgba(0,240,255,.4) transparent}
+.rank-on{background:rgba(255,42,58,.08)}
 .cut{clip-path:polygon(0 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%)}
 .banner{background:var(--yellow);color:#07070d;padding:18px 26px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px}
 .banner .kicker{color:#07070d}

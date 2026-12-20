@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.8.0 – 2026-12-20
+
+### Added
+- Two views at the top of the panel: **Dashboard** (trackers and archive) and **Milestones**. The Milestones tab shows your level, where your XP came from (tracked days, green and yellow days, milestones), the rank ladder with the XP needed for each rank, all unlocks (newest first) and every next target with its progress. The tab label shows how many milestones you have unlocked.
+
+### Changed
+- Tiles of the current period only show today's value. If nothing was logged today yet (e.g. no drive, no movie), the big number shows "–" instead of an older day.
+
 ## v0.7.3 – 2026-12-19
 
 ### Changed

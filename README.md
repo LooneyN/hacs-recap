@@ -16,7 +16,7 @@ A lightweight Home Assistant integration that keeps long-term daily values of th
 
 - Stores one small aggregate per tracker and day in its own file (`.storage/recap.data`), independent of the recorder's purge window. Past values are imported once from the recorder (long-term statistics where available, otherwise raw history).
 - Creates no automations, helpers or entities.
-- Own sidebar panel with tiles, detail views (bars, line, heatmap), weekday and month patterns, top lists, a month heatmap and a hall of records.
+- Own sidebar panel with a Dashboard and a Milestones tab: tiles, detail views (bars, line, heatmap), weekday and month patterns, top lists, a month heatmap and a hall of records.
 - Colour bands per tracker (red / yellow / green), also for "lower is better" values such as screen time.
 - Milestones: totals, new records and green-day streaks.
 - Level and XP: +10 XP per tracker and day with data, +30 for a green day, +10 for a yellow one, +100 per milestone. Raw amounts give no XP.
@@ -25,6 +25,8 @@ A lightweight Home Assistant integration that keeps long-term daily values of th
 ![Recap story](docs/recap.png)
 
 ![Detail view](docs/detail.png)
+
+![Milestones](docs/milestones.png)
 
 ## Trackers
 
