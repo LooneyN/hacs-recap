@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.1 – 2026-12-20
+
+### Changed
+- Archive heatmap: "All trackers" is replaced by a **Vital score** (still the default). Every tracker with both colour limits counts (e.g. steps, sleep, screen time). Each gives 0–100 points per day, sliding within its band (red 0–33, yellow 33–66, green 66–100; for "lower is better" the other way round). The day's score is the average of the trackers with data that day; below 40 is red, 40–70 yellow, from 70 green. The tooltip shows the score and the values behind it.
+
 ## v0.8.0 – 2026-12-20
 
 ### Added

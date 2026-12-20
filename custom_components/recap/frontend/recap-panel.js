@@ -619,10 +619,54 @@ class RecapPanel extends HTMLElement {
     return `<div class="spark" data-act="open" data-val="${esc(t.key)}">${bars}</div>`;
   }
 
+  // "All trackers": each day coloured by how its colour-banded trackers did
+  // (mostly green → green, mostly red → red), with the day's XP in the tooltip.
+  // Vital score per day: the average of all trackers with colour bands that have a value that day.
+  _heatmapAll(trackers, month, daysIn, today) {
+    const vital = trackers.filter(inVital).map((t) => [t, new Map(t.points.map((p) => [p.key, p.v]))]);
+    let cells = WEEKDAYS.map((w) => `<span class="wd mono">${w}</span>`).join("");
+    for (let i = 0; i < weekdayIdx(month); i++) cells += `<div></div>`;
+    for (let d = 1; d <= daysIn; d++) {
+      const key = keyOf(new Date(month.getFullYear(), month.getMonth(), d));
+      const parts = [];
+      for (const [t, m] of vital) {
+        const v = m.get(key);
+        if (v !== undefined) parts.push([t, v, vitalPoints(t, v)]);
+      }
+      let style;
+      let tip = "no data";
+      if (!parts.length) {
+        style = `background:rgba(255,255,255,.02);border-color:rgba(122,138,160,.2);color:#7a8aa0`;
+      } else {
+        const score = parts.reduce((a, p) => a + p[2], 0) / parts.length;
+        const b = vitalBand(score);
+        style = `background:${hexA(b, 0.8)};border-color:${hexA(b, 0.9)};color:#07070d`;
+        tip = `Vital ${fmt(score, 0)} · ` + parts.map(([t, v]) => `${esc(t.name)} ${fmtV(t, v)} ${esc(t.unit)}`).join(" · ");
+      }
+      if (key === keyOf(today)) style += ";border-color:#fcee0a";
+      cells += `<div class="hcell mono" style="${style}" data-tip="${shortDate(key)} · ${tip}">${d}</div>`;
+    }
+    return cells;
+  }
+
   _heatmapCard(trackers, today, anchor) {
-    const sel = trackers.find((t) => t.key === this._heatEntity) || trackers[0];
+    const all = !this._heatEntity || this._heatEntity === "__all";
+    const sel = all ? null : trackers.find((t) => t.key === this._heatEntity) || trackers[0];
     const month = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
     const daysIn = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0).getDate();
+    if (all) {
+      const options = [`<option value="__all" selected>Vital score</option>`]
+        .concat(trackers.map((t) => `<option value="${esc(t.key)}">${esc(t.name)}</option>`))
+        .join("");
+      return `
+      <section class="card">
+        <div class="tile-top">
+          <span class="kicker red">${MONTHS[month.getMonth()]} ${month.getFullYear()} · HEATMAP · VITAL SCORE</span>
+          <select data-act="heat" aria-label="Tracker for heatmap">${options}</select>
+        </div>
+        <div class="heat">${this._heatmapAll(trackers, month, daysIn, today)}</div>
+      </section>`;
+    }
     const byKey = new Map(sel.points.map((p) => [p.key, p.v]));
     const vals = [...byKey.entries()].filter(([k]) => k.startsWith(keyOf(month).slice(0, 7))).map(([, v]) => v);
     const max = Math.max(0, ...vals);
@@ -645,8 +689,8 @@ class RecapPanel extends HTMLElement {
       if (isToday) style += ";border-color:#fcee0a";
       cells += `<div class="hcell mono" style="${style}" data-tip="${shortDate(keyOf(date))} · ${v === undefined ? "no data" : fmtV(sel, v) + " " + esc(sel.unit)}">${d}</div>`;
     }
-    const options = trackers
-      .map((t) => `<option value="${esc(t.key)}" ${t === sel ? "selected" : ""}>${esc(t.name)}</option>`)
+    const options = [`<option value="__all">Vital score</option>`]
+      .concat(trackers.map((t) => `<option value="${esc(t.key)}" ${t === sel ? "selected" : ""}>${esc(t.name)}</option>`))
       .join("");
     return `
       <section class="card">
@@ -1319,6 +1363,28 @@ function band(t, v) {
 }
 
 const colorOf = (t, v) => band(t, v) || t.accent;
+
+// ---------- vital score ----------
+// Trackers with both colour limits count: red gives 0–33 points, yellow 33–66, green 66–100,
+// sliding within each band. Above the green limit, full points are reached one band-width further.
+const inVital = (t) => t.band_low != null && t.band_high != null && t.band_high > t.band_low;
+
+function vitalPoints(t, v) {
+  const lo = t.band_low;
+  const hi = t.band_high;
+  const w = hi - lo;
+  const clamp = (x) => Math.max(0, Math.min(1, x));
+  if (t.lower_is_better) {
+    if (v < lo) return 66 + 34 * clamp((lo - v) / w);
+    if (v < hi) return 66 - 33 * ((v - lo) / w);
+    return 33 - 33 * clamp((v - hi) / w);
+  }
+  if (v < lo) return 33 * clamp(v / lo);
+  if (v < hi) return 33 + 33 * ((v - lo) / w);
+  return 66 + 34 * clamp((v - hi) / w);
+}
+
+const vitalBand = (score) => (score >= 70 ? BAND.green : score >= 40 ? BAND.yellow : BAND.red);
 
 // Breakdown by label (e.g. hours per game) over some days, biggest first.
 function topLabels(t, points, n = 3) {
