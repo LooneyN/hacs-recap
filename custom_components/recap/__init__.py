@@ -29,6 +29,7 @@ from .const import (
     DEFAULT_MODE,
     DOMAIN,
     MODE_COUNT,
+    MODE_MAX,
     MODE_SESSIONS,
     PERIOD_MODES,
     RAW_ONLY_MODES,
@@ -44,7 +45,7 @@ from .const import (
     tracker_key,
 )
 from .importer import async_import_history, split_by_day
-from .store import RecapStore
+from .store import RecapStore, day_for_value
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -103,8 +104,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             store.record(t["key"], day_key, 1.0)
             return
         value = _to_float(raw)
-        if value is not None:
-            store.record(t["key"], day_key, value)
+        if value is None:
+            return
+        if t["mode"] == MODE_MAX:
+            # A daily counter that has not reset yet still belongs to yesterday.
+            day_key = day_for_value(store.days.get(t["key"], {}), dt_util.now(), value)
+        store.record(t["key"], day_key, value)
 
     @callback
     def _state_changed(event: Event[EventStateChangedData]) -> None:

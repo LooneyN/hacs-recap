@@ -32,6 +32,9 @@ CONF_STATES = "states"
 CONF_LABELS = "labels"
 CONF_GROUP = "group"
 
+# Daily counters that reset late: samples before this hour may still belong to the day before.
+LATE_RESET_HOUR = 6
+
 # How the value of one day is derived from the samples of that day.
 MODE_MAX = "max"  # highest value of the day (daily counters, e.g. steps)
 MODE_LAST = "last"  # last value of the day (e.g. hours slept)

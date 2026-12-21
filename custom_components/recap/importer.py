@@ -11,8 +11,8 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .const import MODE_COUNT, MODE_SESSIONS, MODE_TIME, RAW_ONLY_MODES, label_for, state_matches
-from .store import add_label, update_day
+from .const import MODE_COUNT, MODE_MAX, MODE_SESSIONS, MODE_TIME, RAW_ONLY_MODES, label_for, state_matches
+from .store import add_label, day_for_value, update_day
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ def _day_key(start: Any) -> str:
     return dt_util.as_local(start).date().isoformat()
 
 
-def days_from_statistics(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def days_from_statistics(rows: list[dict[str, Any]], mode: str | None = None) -> dict[str, dict[str, Any]]:
     """Build day aggregates from hourly long-term statistics rows."""
     days: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -47,9 +47,20 @@ def days_from_statistics(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]
             value = _to_float(row.get("mean"))
         if value is None:
             continue
-        key = _day_key(row["start"])
-        day = update_day(days.get(key), value)
         hi, lo = _to_float(row.get("max")), _to_float(row.get("min"))
+        if mode == MODE_MAX:
+            start = row["start"]
+            if isinstance(start, (int, float)):
+                start = dt_util.utc_from_timestamp(start)
+            local = dt_util.as_local(start)
+            # An hour that still carries yesterday's count (counter not reset yet).
+            key = day_for_value(days, local, value if hi is None else max(value, hi))
+            if key != local.date().isoformat():
+                days[key] = update_day(days.get(key), value if hi is None else max(value, hi))
+                continue
+        else:
+            key = _day_key(row["start"])
+        day = update_day(days.get(key), value)
         if hi is not None:
             day["mx"] = max(day["mx"], hi)
         if lo is not None:
@@ -130,7 +141,8 @@ def days_from_states(
             value = _to_float(current)
             if value is None:
                 continue
-        key = dt_util.as_local(when(state)).date().isoformat()
+        local = dt_util.as_local(when(state))
+        key = day_for_value(days, local, value) if mode == MODE_MAX else local.date().isoformat()
         days[key] = update_day(days.get(key), value)
     return days
 
@@ -167,7 +179,7 @@ async def async_import_history(
             None,
             {"state", "mean", "min", "max"},
         )
-        days.update(days_from_statistics(stats.get(entity_id, [])))
+        days.update(days_from_statistics(stats.get(entity_id, []), mode))
 
     if attribute:
         # Attribute-only updates are not state changes, so read every recorded row.

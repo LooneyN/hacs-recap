@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.8.2 – 2026-12-21
+
+### Fixed
+- "Highest value of the day" trackers whose sensor resets a few hours after midnight (e.g. screen time synced from a phone app): until 06:00, values that have not dropped below the previous day's last value still count for the previous day, as long as the new day has nothing yet. Before, yesterday's total showed up as today's value. Applies to live tracking and history import.
+- "Re-import history" now also rebuilds today, so a wrong value for today is corrected too (not for sessions and time trackers, where a running period would be counted twice).
+
 ## v0.8.1 – 2026-12-20
 
 ### Changed

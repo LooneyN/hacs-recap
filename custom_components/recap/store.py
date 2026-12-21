@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
-from .const import SAVE_DELAY, STORAGE_KEY, STORAGE_VERSION
+from .const import LATE_RESET_HOUR, SAVE_DELAY, STORAGE_KEY, STORAGE_VERSION
 
 
 def update_day(day: dict[str, Any] | None, value: float) -> dict[str, Any]:
@@ -23,6 +24,24 @@ def update_day(day: dict[str, Any] | None, value: float) -> dict[str, Any]:
     day["s"] = day["s"] + value
     day["n"] = day["n"] + 1
     return day
+
+
+def day_for_value(days: dict[str, dict[str, Any]], when: datetime, value: float) -> str:
+    """Day a "highest value of the day" sample belongs to.
+
+    Some daily counters (e.g. screen time synced from a phone app) reset a few hours
+    after midnight, not at midnight. Until they do, a value after midnight still
+    belongs to the day before: early in the morning, as long as the new day has
+    nothing yet and the value has not dropped below yesterday's last value.
+    """
+    key = when.date().isoformat()
+    if when.hour >= LATE_RESET_HOUR or key in days:
+        return key
+    prev_key = (when.date() - timedelta(days=1)).isoformat()
+    prev = days.get(prev_key)
+    if prev is not None and value >= prev["l"]:
+        return prev_key
+    return key
 
 
 def add_label(day: dict[str, Any], label: str | None, value: float) -> dict[str, Any]:
@@ -64,10 +83,10 @@ class RecapStore:
         self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
         return added
 
-    def reset_for_reimport(self, entity_id: str, keep_day: str) -> None:
-        """Drop all stored days except keep_day and mark the entity for import."""
+    def reset_for_reimport(self, entity_id: str, keep_day: str | None) -> None:
+        """Drop all stored days except keep_day (None: all) and mark the entity for import."""
         per_entity = self.days.get(entity_id, {})
-        self.days[entity_id] = {k: v for k, v in per_entity.items() if k == keep_day}
+        self.days[entity_id] = {k: v for k, v in per_entity.items() if keep_day and k == keep_day}
         self.imported.discard(entity_id)
         self._store.async_delay_save(self._data_to_save, SAVE_DELAY)
 

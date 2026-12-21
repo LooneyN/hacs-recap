@@ -44,6 +44,7 @@ from .const import (
     DEFAULT_MONTH_AGG,
     DOMAIN,
     MODE_COUNT,
+    PERIOD_MODES,
     MODES,
     MONTH_AGGS,
     tracker_key,
@@ -237,8 +238,16 @@ class RecapOptionsFlow(OptionsFlow):
             runtime = self.hass.data.get(DOMAIN)
             if runtime:
                 today = dt_util.now().date().isoformat()
+                period_keys = {
+                    tracker_key(item)
+                    for item in self.config_entry.options.get(CONF_TRACKED, [])
+                    if item.get(CONF_MODE) in PERIOD_MODES
+                }
                 for entity_id in user_input.get(CONF_REIMPORT, []):
-                    runtime["store"].reset_for_reimport(entity_id, today)
+                    # Today is imported again too, except for periods: one still
+                    # running would be counted twice once it ends.
+                    keep = today if entity_id in period_keys else None
+                    runtime["store"].reset_for_reimport(entity_id, keep)
                 await runtime["store"].async_save_now()
             self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
             return self.async_create_entry(data=dict(self.config_entry.options))
